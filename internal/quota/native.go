@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"yousage/internal/diagnostics"
 	"yousage/internal/managedprocess"
 	"yousage/internal/provider/claudeprobe"
 )
@@ -23,6 +24,8 @@ type NativeOptions struct {
 	Version              string
 	ProbeLimit           time.Duration
 	EnrichmentLimit      time.Duration
+	Diagnostics          *diagnostics.Store
+	Operation            diagnostics.Operation
 }
 type nativeFrame struct {
 	Id     json.RawMessage `json:"id"`
@@ -192,6 +195,22 @@ func (session *codexSession) initialize(ctx context.Context, version string) err
 	return json.NewEncoder(session.managed.Input).Encode(map[string]string{"method": "initialized"})
 }
 
+// recordStage reports only the phase, duration and bounded transport outcome.
+func (options NativeOptions) recordStage(event diagnostics.Event, started time.Time, err error) {
+	entry := diagnostics.Entry{Source: diagnostics.SourceCodex, Event: event, Operation: options.Operation,
+		DurationMs: time.Since(started).Milliseconds(), Level: diagnostics.LevelInfo, Outcome: diagnostics.OutcomeSucceeded}
+	if err != nil {
+		entry.Level, entry.Outcome, entry.Failure = diagnostics.LevelWarn, diagnostics.OutcomeFailed, diagnostics.FailureIo
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			entry.Failure = diagnostics.FailureTimeout
+		case errors.Is(err, context.Canceled):
+			entry.Outcome, entry.Failure = diagnostics.OutcomeCancelled, diagnostics.FailureNone
+		}
+	}
+	_ = options.Diagnostics.Record(entry)
+}
+
 // ProbeCodex reads identity and limits without model turns. A rate-limits RPC
 // error receives at most one retry within the original enrichment deadline.
 func ProbeCodex(ctx context.Context, options NativeOptions) Account {
@@ -202,7 +221,7 @@ func ProbeCodex(ctx context.Context, options NativeOptions) Account {
 	}
 	limit := options.ProbeLimit
 	if limit <= 0 {
-		limit = 10 * time.Second
+		limit = 25 * time.Second
 	}
 	deadline, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -210,15 +229,21 @@ func ProbeCodex(ctx context.Context, options NativeOptions) Account {
 		account.Limits = unavailable(checkedAt, "probeFailed", message)
 		return account
 	}
+	started := time.Now()
 	session, err := openCodex(deadline, options)
 	if err != nil {
+		options.recordStage(diagnostics.EventInitialize, started, err)
 		return failure("Codex could not be started to read usage.")
 	}
 	defer session.close()
-	if err := session.initialize(deadline, options.Version); err != nil {
+	err = session.initialize(deadline, options.Version)
+	options.recordStage(diagnostics.EventInitialize, started, err)
+	if err != nil {
 		return failure(codexProbeFailure(err, "Codex did not answer the initialization request."))
 	}
+	started = time.Now()
 	data, err := session.request(deadline, 2, "account/read", map[string]any{})
+	options.recordStage(diagnostics.EventAccount, started, err)
 	if err != nil {
 		return failure(codexProbeFailure(err, "Codex could not read account identity."))
 	}
@@ -238,10 +263,11 @@ func ProbeCodex(ctx context.Context, options NativeOptions) Account {
 	account.Email, account.Plan = identity.Account.Email, identity.Account.Plan
 	enrichment := options.EnrichmentLimit
 	if enrichment <= 0 {
-		enrichment = 3 * time.Second
+		enrichment = limit
 	}
 	quotaContext, quotaCancel := context.WithTimeout(deadline, enrichment)
 	defer quotaCancel()
+	started = time.Now()
 	data, err = session.request(quotaContext, 3, "account/rateLimits/read", nil)
 	var rpcError *codexRPCError
 	if errors.As(err, &rpcError) && quotaContext.Err() == nil {
@@ -254,6 +280,7 @@ func ProbeCodex(ctx context.Context, options NativeOptions) Account {
 		}
 		timer.Stop()
 	}
+	options.recordStage(diagnostics.EventQuota, started, err)
 	if err != nil {
 		return failure(codexProbeFailure(err, "Codex did not answer the usage request."))
 	}

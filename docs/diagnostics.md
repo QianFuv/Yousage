@@ -1,7 +1,8 @@
 # Local diagnostics
 
 Yousage keeps a small local diagnostic history to investigate startup, rendering,
-refresh, cache, sync and Claude quota failures. It does not upload logs or add a
+refresh, cache, sync and quota failures. Codex diagnostics time initialization,
+account lookup and rate-limit requests separately. It does not upload logs or add a
 telemetry service.
 
 ## Android: view and share

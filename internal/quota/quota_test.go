@@ -100,6 +100,21 @@ func TestOptionalQuotaFieldsRejectExplicitNullAndWrongShapes(t *testing.T) {
 	}
 }
 
+// TestCodexSlowLimits accepts a valid response beyond the old three-second cutoff.
+func TestCodexSlowLimits(t *testing.T) {
+	directory := t.TempDir()
+	account := ProbeCodex(t.Context(), NativeOptions{
+		IsEnabled: true,
+		Process: managedprocess.Options{
+			Executable: codexExecutable, Directory: directory,
+			Environment: append(os.Environ(), "YOUSAGE_CODEX_SCENARIO=slow-limits", "YOUSAGE_PID_FILE="+filepath.Join(directory, "pids")),
+		},
+	})
+	if account.Limits.Unavailable != nil || len(account.Limits.Windows) != 1 || account.Limits.Windows[0].UsedPercent != 25 {
+		t.Fatalf("valid slow response lost: %+v", account.Limits.Unavailable)
+	}
+}
+
 func TestCodexNativeHandshakeDeadlineAndAccountIdentity(t *testing.T) {
 	for _, scenario := range []string{"success", "quota-hang", "api-key", "rpc-error", "rpc-recover", "rpc-then-hang"} {
 		t.Run(scenario, func(t *testing.T) {

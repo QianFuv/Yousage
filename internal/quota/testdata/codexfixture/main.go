@@ -81,6 +81,9 @@ func main() {
 			result = map[string]any{"account": map[string]string{"type": kind, "email": "fixture@example.invalid", "planType": "plus"}}
 		case "account/rateLimits/read":
 			quotaRequests++
+			if scenario == "slow-limits" {
+				time.Sleep(3250 * time.Millisecond)
+			}
 			if scenario == "quota-hang" || (scenario == "rpc-then-hang" && quotaRequests > 1) {
 				time.Sleep(time.Hour)
 				return

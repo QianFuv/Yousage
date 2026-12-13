@@ -7,7 +7,7 @@
 - **Codex**：`initialize` / `account/read` / `account/rateLimits/read`，不发起模型请求。
   额度读取返回 JSON-RPC 错误时，在原有截止时间内间隔 100 毫秒最多重试一次；错误只保留数字代码和
   归类（authentication / rate-limited / network / server / unknown），不保存原始消息或 stderr。
-  本地超时与取消单独报告，不会显示为 RPC 错误。
+  初始化、账户和额度查询共享 25 秒总时限，诊断日志分阶段记录耗时、超时和取消，不记录原始回复。
 - **Claude**：受控的 `initialize` / `get_usage` 控制协议，见 `internal/provider/claudeprobe`。
   控制协议没有额度时读取 `.credentials.json` 登录并请求 `/api/oauth/usage`。登录距离过期不足 15 分钟（覆盖后台刷新间隔）时，
   Yousage 用 refresh token 向 `platform.claude.com/v1/oauth/token` 自行刷新，不等 Claude Code；轮换后的 token 原子写回，

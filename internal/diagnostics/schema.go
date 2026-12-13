@@ -53,6 +53,7 @@ const (
 	SourceDesktop  Source = "desktop"
 	SourceSync     Source = "sync"
 	SourceClaude   Source = "claude"
+	SourceCodex    Source = "codex"
 )
 
 // Event identifies a fixed diagnostic action, never arbitrary content.
@@ -79,6 +80,8 @@ const (
 	EventEtag               Event = "etag"
 	EventPairing            Event = "pairing"
 	EventQuota              Event = "quota"
+	EventInitialize         Event = "initialize"
+	EventAccount            Event = "account"
 	EventReport             Event = "report"
 )
 
@@ -165,8 +168,8 @@ type record struct {
 // validMetadata checks every string and number before serialization or export.
 func validMetadata(value record) bool {
 	return oneOf(value.Level, LevelInfo, LevelWarn, LevelError) &&
-		oneOf(value.Source, SourceNative, SourceMobile, SourceFrontend, SourceDesktop, SourceSync, SourceClaude) &&
-		oneOf(value.Event, EventStartup, EventLifecycle, EventLifecycleCreate, EventLifecycleStart, EventLifecycleResume, EventLifecyclePause, EventLifecycleStop, EventLifecycleDestroy, EventLifecycleLowMemory, EventRenderer, EventFrontendError, EventRefresh, EventValidation, EventStage, EventCommit, EventRollback, EventCache, EventEtag, EventPairing, EventQuota, EventReport) &&
+		oneOf(value.Source, SourceNative, SourceMobile, SourceFrontend, SourceDesktop, SourceSync, SourceClaude, SourceCodex) &&
+		oneOf(value.Event, EventStartup, EventLifecycle, EventLifecycleCreate, EventLifecycleStart, EventLifecycleResume, EventLifecyclePause, EventLifecycleStop, EventLifecycleDestroy, EventLifecycleLowMemory, EventRenderer, EventFrontendError, EventRefresh, EventValidation, EventStage, EventCommit, EventRollback, EventCache, EventEtag, EventPairing, EventQuota, EventInitialize, EventAccount, EventReport) &&
 		oneOf(value.Outcome, OutcomeStarted, OutcomeSucceeded, OutcomeFailed, OutcomeRejected, OutcomeSkipped, OutcomeRetained, OutcomeCancelled) &&
 		oneOf(value.Failure, FailureNone, FailureUnavailable, FailureIo, FailureNetwork, FailureTimeout, FailureHttp, FailureAuthentication, FailureCredentialsMissing, FailureCredentialsExpired, FailureUnsupported, FailureProtocol, FailureInvalidData, FailureStale, FailureRender, FailureInternal) &&
 		value.Status >= 0 && value.Status <= 599 &&

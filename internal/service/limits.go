@@ -236,6 +236,7 @@ func (service *Service) scanLimits(ctx context.Context) (bool, error) {
 				probeStarted := time.Now()
 				switch target.Driver {
 				case "codex":
+					options.Diagnostics, options.Operation = service.diagnostics, operation
 					account = quota.ProbeCodex(ctx, options)
 				case "claudeAgent":
 					account = quota.ProbeClaude(ctx, claudeprobe.Options{Executable: service.resolveExecutable(target.Driver, target.Executable), Environment: options.Process.Environment, ConfigDirectory: target.Home}, true)
