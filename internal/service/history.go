@@ -123,6 +123,7 @@ func (service *Service) scanHistory(ctx context.Context) (hasChanged bool, scanE
 	}
 	_ = service.diagnostics.Record(diagnostics.Entry{Level: diagnostics.LevelInfo, Source: diagnostics.SourceDesktop, Event: diagnostics.EventCache, Outcome: diagnostics.OutcomeSucceeded, Count: int64(len(results)), Operation: operation})
 	for _, result := range results {
+		service.noteRateModels(result.RateModels)
 		put(jsonIds[string(result.Fingerprint.Provider)+":"+result.Fingerprint.ResolvedHomePath], remote.Source{Fingerprint: result.Fingerprint, Status: result.Status, ScannedFiles: result.ScannedFiles, SkippedFiles: result.SkippedFiles, MalformedRecords: result.MalformedRecords, Message: sourceMessage(result.Notice)})
 	}
 	if err := service.Store.PruneExpiredHistory(ctx, now.Add(-90*24*time.Hour).UnixNano()); err != nil {

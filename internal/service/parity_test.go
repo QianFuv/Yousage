@@ -18,6 +18,54 @@ import (
 	"yousage/internal/remote"
 )
 
+// TestNewModelRefreshesCachedCatalog checks first discovery, retry and persisted repricing.
+func TestNewModelRefreshesCachedCatalog(t *testing.T) {
+	service := testService(t)
+	ctx := t.Context()
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "sessions"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"type":"turn_context","payload":{"model":"new-model"}}` + "\n" + `{"type":"event_msg","timestamp":"` + service.Now().UTC().Format(time.RFC3339Nano) + `","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":10}}}}` + "\n"
+	if err := os.WriteFile(filepath.Join(home, "sessions", "rates.jsonl"), []byte(line), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, revision, err := service.Sources(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.SaveSources(ctx, []preferences.Source{{Id: "rates", Provider: domain.Codex, Root: home, IsEnabled: true}}, revision); err != nil {
+		t.Fatal(err)
+	}
+	now := service.Now()
+	service.Now = func() time.Time { return now }
+	previous := RateSnapshot{Source: ratesUrl, HasContextTiers: true, FetchedAtMs: now.Add(-time.Hour).UnixMilli(), Rates: accounting.RateTable{"old": {}}}
+	if _, err = service.Store.WriteSetting(ctx, "public-model-rates", 0, previous); err != nil {
+		t.Fatal(err)
+	}
+	attempts := 0
+	service.RateClient = &http.Client{Transport: fixtureTransport(func(req *http.Request) (*http.Response, error) {
+		attempts++
+		if attempts == 1 {
+			return &http.Response{StatusCode: 503, Body: http.NoBody}, nil
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"openai":{"models":{"new-model":{"cost":{"input":8,"output":40}}}}}`))}, nil
+	})}
+	refreshUsage := func() error {
+		return service.RefreshUsage(ctx, 1, "UTC", nil, refresh.Request{IsAutoEnabled: true, IsBackground: true})
+	}
+	if err := refreshUsage(); err == nil || attempts != 1 || accounting.LookupRate(service.Rates(ctx).Rates, "old") == nil {
+		t.Fatal("new model was not checked or cache was lost", attempts, err)
+	}
+	if err := refreshUsage(); err != nil || attempts != 1 {
+		t.Fatal("rate limit ignored", attempts, err)
+	}
+	now = now.Add(2 * time.Minute)
+	if err := refreshUsage(); err != nil || attempts != 2 || accounting.LookupRate(service.Rates(ctx).Rates, "new-model") == nil {
+		t.Fatal("unlisted model not retried", attempts, err)
+	}
+}
+
 func TestRawHistoryToDesktopSummaryAndRepricing(test *testing.T) {
 	service := testService(test)
 	ctx := context.Background()

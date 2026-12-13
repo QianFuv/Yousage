@@ -17,11 +17,12 @@ const ratesUrl = "https://models.dev/api.json"
 
 // RateSnapshot retains public prices with their persisted provenance.
 type RateSnapshot struct {
-	Rates        accounting.RateTable `json:"rates"`
-	FetchedAtMs  int64                `json:"fetchedAtMs"`
-	Source       string               `json:"source"`
-	IsFresh      bool                 `json:"-"`
-	encodedRates json.RawMessage
+	Rates           accounting.RateTable `json:"rates"`
+	FetchedAtMs     int64                `json:"fetchedAtMs"`
+	HasContextTiers bool                 `json:"hasContextTiers,omitempty"`
+	Source          string               `json:"source"`
+	IsFresh         bool                 `json:"-"`
+	encodedRates    json.RawMessage
 }
 
 // savedRateCache avoids decoding unchanged persisted prices.
@@ -73,14 +74,58 @@ func (service *Service) Rates(ctx context.Context) RateSnapshot {
 	return value
 }
 
+// noteRateModels tracks only billable model names observed during incremental scans.
+func (service *Service) noteRateModels(models map[string]bool) {
+	service.rateMutex.Lock()
+	defer service.rateMutex.Unlock()
+	if service.rateModels == nil {
+		service.rateModels = map[string]time.Time{}
+	}
+	for model := range models {
+		if _, exists := service.rateModels[model]; !exists {
+			service.rateModels[model] = time.Time{}
+		}
+	}
+}
+
+// shouldRefreshEarly retries missing prices hourly after a successful catalog fetch.
+func (service *Service) shouldRefreshEarly(current RateSnapshot, now time.Time) bool {
+	service.rateMutex.Lock()
+	defer service.rateMutex.Unlock()
+	if now.Sub(service.lastRateAttempt) < time.Minute {
+		return false
+	}
+	shouldRefresh := !current.HasContextTiers
+	for model, next := range service.rateModels {
+		if accounting.LookupRate(current.Rates, model) != nil {
+			delete(service.rateModels, model)
+		} else if !now.Before(next) {
+			shouldRefresh = true
+		}
+	}
+	return shouldRefresh
+}
+
 // RefreshRates honors persisted freshness, retains failed rates and respects deferred notifications.
 func (service *Service) RefreshRates(ctx context.Context, request refresh.Request) error {
 	current := service.Rates(ctx)
-	age := service.Now().Sub(time.UnixMilli(current.FetchedAtMs))
-	if len(current.Rates) > 0 && current.Source == ratesUrl && ((!request.IsManual && age < 24*time.Hour) || (request.IsManual && age < time.Minute)) {
-		return nil
+	now := service.Now()
+	age := now.Sub(time.UnixMilli(current.FetchedAtMs))
+	if len(current.Rates) > 0 && current.Source == ratesUrl {
+		if age < time.Minute {
+			return nil
+		}
+		if !request.IsManual && age < 24*time.Hour {
+			if !request.IsAutoEnabled || (!request.IsBackground && (!request.IsVisible || !request.IsUsagePage)) || !service.shouldRefreshEarly(current, now) {
+				return nil
+			}
+			request.IsManual = true
+		}
 	}
 	_, err := service.rates.Run(ctx, "public", request, func(owner context.Context) (RateSnapshot, error) {
+		service.rateMutex.Lock()
+		service.lastRateAttempt = now
+		service.rateMutex.Unlock()
 		owner, cancelOwner := context.WithCancel(owner)
 		stop := context.AfterFunc(service.owner, cancelOwner)
 		defer stop()
@@ -111,7 +156,17 @@ func (service *Service) RefreshRates(ctx context.Context, request refresh.Reques
 		if err != nil || len(rates) == 0 {
 			return RateSnapshot{}, errors.New("Public model price document is invalid.")
 		}
-		value := RateSnapshot{Rates: rates, FetchedAtMs: service.Now().UnixMilli(), Source: ratesUrl, IsFresh: true}
+		fetched := service.Now()
+		value := RateSnapshot{Rates: rates, FetchedAtMs: fetched.UnixMilli(), Source: ratesUrl, IsFresh: true, HasContextTiers: true}
+		service.rateMutex.Lock()
+		for model := range service.rateModels {
+			if accounting.LookupRate(rates, model) != nil {
+				delete(service.rateModels, model)
+			} else {
+				service.rateModels[model] = fetched.Add(time.Hour)
+			}
+		}
+		service.rateMutex.Unlock()
 		value.encodedRates, _ = json.Marshal(value.Rates)
 		var previous RateSnapshot
 		revision, _ := service.Store.ReadSetting(owner, "public-model-rates", &previous)

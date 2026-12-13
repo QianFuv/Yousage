@@ -80,6 +80,8 @@ type Service struct {
 	summaryCaches     map[[32]byte]localSummaryCache
 	rateMutex         sync.Mutex
 	savedRates        savedRateCache
+	rateModels        map[string]time.Time
+	lastRateAttempt   time.Time
 	installationMutex sync.Mutex
 	installations     map[string]nativeInstallation
 	viewWindows       map[string]accounting.Window

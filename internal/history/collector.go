@@ -28,6 +28,7 @@ type SourceResult struct {
 	MalformedRecords int                      `json:"malformedRecords"`
 	MalformedLines   int                      `json:"malformedLines"`
 	Notice           string                   `json:"notice,omitempty"`
+	RateModels       map[string]bool          `json:"-"`
 	files            [][]domain.Record
 }
 type Collector struct {
@@ -343,6 +344,21 @@ func (collector Collector) scanSource(ctx context.Context, fingerprint domain.So
 			}
 			read.Records = unique(read.Records)
 			read.Tail = unique(read.Tail)
+			for _, batch := range [][]domain.Record{read.Records, read.Tail} {
+				for _, record := range batch {
+					if record.IsQuotaOnly || record.ReportedCostUsd != nil {
+						continue
+					}
+					model := record.RateModel
+					if model == "" {
+						model = record.Model
+					}
+					if result.RateModels == nil {
+						result.RateModels = map[string]bool{}
+					}
+					result.RateModels[model] = true
+				}
+			}
 			if _, err := collector.Store.CommitFileWithTail(ctx, read.Checkpoint, read.Records, read.Tail, !read.IsResumed); err != nil {
 				if errors.Is(err, storage.ErrConflict) {
 					result.Status = "partial"

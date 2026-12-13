@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"yousage/internal/accounting"
 	"yousage/internal/refresh"
 	"yousage/internal/remote"
@@ -52,25 +51,11 @@ func (service *Service) RefreshUsage(ctx context.Context, days int, zone string,
 		identities[id] = true
 	}
 	isSelected := func(id string) bool { return selected == nil || identities[id] }
-	errorsChannel := make(chan error, 2)
-	var pending sync.WaitGroup
-	start := func(operation func() error) {
-		pending.Add(1)
-		go func() { defer pending.Done(); errorsChannel <- operation() }()
+	if !isSelected(service.LocalId) {
+		return nil
 	}
-	if isSelected(service.LocalId) {
-		start(func() error { return service.RefreshHistory(ctx, request) })
-		start(func() error { return service.RefreshRates(ctx, request) })
-	}
-	pending.Wait()
-	close(errorsChannel)
-	var failures []error
-	for err := range errorsChannel {
-		if err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
+	historyError := service.RefreshHistory(ctx, request)
+	return errors.Join(historyError, service.RefreshRates(ctx, request))
 }
 
 // viewWindow anchors rolling queries across completion, cache reads and offline navigation.
