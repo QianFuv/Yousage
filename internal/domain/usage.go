@@ -172,6 +172,7 @@ type Checkpoint struct {
 	ModifiedNs    int64           `json:"modifiedNs"`
 	Guard         string          `json:"guard"`
 	GuardLength   int             `json:"guardLength"`
+	FileIdentity  string          `json:"fileIdentity,omitempty"`
 	ParserVersion int             `json:"parserVersion"`
 	Reducer       json.RawMessage `json:"reducer"`
 	RecordCount   int64           `json:"recordCount"`

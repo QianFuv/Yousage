@@ -59,8 +59,10 @@ func ReadTranscript(ctx context.Context, path string, provider domain.Provider, 
 		return result, errors.New("history must be a regular file")
 	}
 	state, start := InitialCodexState(), int64(0)
+	identity := fileIdentity(path)
+	result.Checkpoint.FileIdentity = identity
 	isCompressed := provider == domain.Codex && strings.HasSuffix(path, ".jsonl.zst")
-	if !isCompressed && previous.ParserVersion == ParserVersion && info.Size() > previous.FileSize && previous.Offset > 0 && previous.GuardLength > 0 {
+	if !isCompressed && identity != "" && identity == previous.FileIdentity && previous.ParserVersion == ParserVersion && info.Size() > previous.FileSize && previous.Offset > 0 && previous.GuardLength > 0 {
 		actual, err := guard(file, previous.Offset, previous.GuardLength)
 		if err == nil && actual == previous.Guard && json.Unmarshal(previous.Reducer, &state) == nil && state.Speed != "" {
 			start, result.IsResumed = previous.Offset, true

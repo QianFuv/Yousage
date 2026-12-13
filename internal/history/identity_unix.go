@@ -8,6 +8,10 @@ import (
 	"syscall"
 )
 
+func fileIdentity(path string) string {
+	return directoryVolumeId(path)
+}
+
 func directoryVolumeId(path string) string {
 	info, err := os.Stat(path)
 	if err != nil {

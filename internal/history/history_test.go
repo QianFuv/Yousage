@@ -164,6 +164,32 @@ func TestCollectorDedupRetentionDeletionAndRootRecovery(t *testing.T) {
 	}
 }
 
+// TestReplacementWithPreservedMetadata detects a rewritten rollout with unchanged size and mtime.
+func TestReplacementWithPreservedMetadata(t *testing.T) {
+	home := t.TempDir()
+	store, err := storage.Open(filepath.Join(t.TempDir(), "history.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	path := filepath.Join(home, "sessions", "rollout.jsonl")
+	now := time.Now().Truncate(time.Second)
+	collector := Collector{Store: store, HostId: "host"}
+	for _, input := range []int{11, 22} {
+		writeHistory(t, path+".new", sessionMeta+"\n"+turnContext+"\n"+codexUsage(input, "2026-12-10T12:00:00Z")+"\n")
+		if err := os.Chtimes(path+".new", now, now); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".new", path); err != nil {
+			t.Fatal(err)
+		}
+		results, err := collector.Scan(t.Context(), []Root{{Provider: domain.Codex, Home: home}}, now)
+		if err != nil || len(results) != 1 || len(results[0].Records) != 1 || results[0].Records[0].Totals.Total() != int64(input+4) {
+			t.Fatal("replacement ignored", input, results, err)
+		}
+	}
+}
+
 // TestCodexArchivedTail replaces a moved session only after its full archive has been decoded.
 func TestCodexArchivedTail(t *testing.T) {
 	home := t.TempDir()

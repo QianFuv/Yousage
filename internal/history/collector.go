@@ -275,7 +275,7 @@ func (collector Collector) scanSource(ctx context.Context, fingerprint domain.So
 			previousByPath[path] = previous
 		}
 		info := fileInfo[path]
-		if previous.Revision > 0 && previous.ParserVersion == ParserVersion && previous.FileSize == info.Size() && previous.ModifiedNs == info.ModTime().UnixNano() {
+		if previous.Revision > 0 && previous.ParserVersion == ParserVersion && previous.FileSize == info.Size() && previous.ModifiedNs == info.ModTime().UnixNano() && previous.FileIdentity != "" && previous.FileIdentity == fileIdentity(path) {
 			result.ScannedFiles++
 			continue
 		}
