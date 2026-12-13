@@ -109,14 +109,13 @@ type AggregateResult struct {
 	DistinctSessions  int      `json:"distinctSessions"`
 }
 type bucketKey struct {
-	day, hour     string
-	provider      domain.Provider
-	model, source string
+	day, hour                 string
+	provider                  domain.Provider
+	model, source, costSource string
 }
 type accumulator struct {
 	Bucket
 	sessions map[string]bool
-	reported int
 }
 
 // Aggregate deduplicates before filtering, matching resumed/forked transcript semantics.
@@ -154,13 +153,13 @@ func Aggregate(records []domain.Record, options AggregateOptions) (AggregateResu
 			start := window.SinceTimeMs + ((record.TimestampMs-window.SinceTimeMs)/time.Hour.Milliseconds())*time.Hour.Milliseconds()
 			hour = time.UnixMilli(start).UTC().Format("2006-01-02T15:04:05.000Z")
 		}
-		key := bucketKey{day, hour, record.Provider, record.Model, record.SourcePath}
+		priced := pricer.Price(record)
+		key := bucketKey{day, hour, record.Provider, record.Model, record.SourcePath, priced.CostSource}
 		held := buckets[key]
 		if held == nil {
-			held = &accumulator{Bucket: Bucket{Day: day, HourStart: hour, Provider: record.Provider, Model: record.Model, SourcePath: record.SourcePath}, sessions: map[string]bool{}}
+			held = &accumulator{Bucket: Bucket{Day: day, HourStart: hour, Provider: record.Provider, Model: record.Model, SourcePath: record.SourcePath, CostSource: priced.CostSource}, sessions: map[string]bool{}}
 			buckets[key] = held
 		}
-		priced := pricer.Price(record)
 		held.Totals.Add(record.Totals)
 		held.CostUsd += priced.CostUsd
 		held.CacheSavingsUsd += pricer.CacheSavings(record)
@@ -184,21 +183,12 @@ func Aggregate(records []domain.Record, options AggregateOptions) (AggregateResu
 		if priced.CostSource == "unpriced" {
 			held.UnpricedRecords++
 		}
-		if priced.CostSource == "providerReported" {
-			held.reported++
-		}
 		if record.SessionId != "" {
 			held.sessions[record.SessionId] = true
 			sessions[string(record.Provider)+"\x00"+record.SessionId] = true
 		}
 	}
 	for _, held := range buckets {
-		held.CostSource = "modelPriced"
-		if held.UnpricedRecords == held.Records {
-			held.CostSource = "unpriced"
-		} else if held.reported == held.Records {
-			held.CostSource = "providerReported"
-		}
 		held.Sessions = len(held.sessions)
 		held.FastCostUsd = roundUsd(held.FastCostUsd)
 		held.UltrafastCostUsd = roundUsd(held.UltrafastCostUsd)
@@ -225,7 +215,10 @@ func Aggregate(records []domain.Record, options AggregateOptions) (AggregateResu
 		if left.Model != right.Model {
 			return left.Model < right.Model
 		}
-		return left.SourcePath < right.SourcePath
+		if left.SourcePath != right.SourcePath {
+			return left.SourcePath < right.SourcePath
+		}
+		return left.CostSource < right.CostSource
 	})
 	result.DistinctSessions = len(sessions)
 	return result, nil

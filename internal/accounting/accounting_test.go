@@ -216,6 +216,20 @@ func TestContextRatesAndSpeed(t *testing.T) {
 	assertNear(t, pricer.Price(record).CostUsd, short*6)
 }
 
+// TestMixedPriceSources keeps a large unpriced request separate from a tiny reported one.
+func TestMixedPriceSources(t *testing.T) {
+	record := fixtureRecord()
+	record.Totals = domain.Tokens{OutputTokens: 999}
+	paid := record
+	cost := 1.0
+	paid.ReportedCostUsd = &cost
+	paid.Totals.OutputTokens = 1
+	result, err := Aggregate([]domain.Record{record, paid}, AggregateOptions{Window: Window{SinceDay: "2026-10-01", UntilDay: "2026-10-01", TimeZone: "UTC"}})
+	if err != nil || len(result.Buckets) != 2 || result.DistinctSessions != 1 || result.Buckets[1].CostSource != "unpriced" || result.Buckets[1].Totals.Total() != 999 {
+		t.Fatal(result, err)
+	}
+}
+
 func TestOfficialSpeedPricingWithoutCatalogSpeedRates(t *testing.T) {
 	standard := TokenRates{4e-6, 2e-5, 4e-7, 5e-6}
 	table := RateTable{"gpt-5.6-sol": {TokenRates: standard}, "gpt-6-astra": {TokenRates: standard}, "gpt-5.5": {TokenRates: standard}, "claude-opus-4-8-20260115": {TokenRates: standard}, "deepseek-v4-flash": {TokenRates: standard}}
