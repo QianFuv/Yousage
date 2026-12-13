@@ -190,6 +190,32 @@ func TestPriceFormNumbers(t *testing.T) {
 	}
 }
 
+// TestContextRatesAndSpeed applies each request's own input threshold and promotional date.
+func TestContextRatesAndSpeed(t *testing.T) {
+	table, err := ParseModelsDevCatalog([]byte(`{"openai":{"models":{"gpt-6.3-astra":{"cost":{"input":8,"output":40,"cache_read":0.4,"cache_write":10,"tiers":[{"tier":{"type":"context","size":272000},"input":16,"cache_read":0.8,"cache_write":20,"output":60}]}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	table["gpt-6.2-astra"] = table["gpt-6.3-astra"]
+	pricer := NewPricer(table, nil)
+	record := domain.Record{Model: "gpt-6.3-astra", Speed: "fast", Totals: domain.Tokens{UncachedInputTokens: 1000, CachedInputTokens: 270000, CacheCreationTokens: 1000, OutputTokens: 500}}
+	short := (8.0 + 108 + 10 + 20) / 1000
+	long := (16.016 + 216 + 20 + 30) / 1000
+	assertNear(t, pricer.Price(record).CostUsd, short*2)
+	record.Totals.UncachedInputTokens++
+	assertNear(t, pricer.Price(record).CostUsd, long*2)
+	assertNear(t, pricer.Price(record).SpeedPremiumUsd, long)
+	assertNear(t, pricer.CacheSavings(record), 270000*(16-.8)*2/1e6)
+	assertNear(t, pricer.CacheRewriteCost(record, 1, true), (20-.8)*2/1e6)
+	record.Model, record.Speed = "gpt-6.2-astra", "ultrafast"
+	record.TimestampMs = time.Date(2027, 3, 1, 8, 0, 0, 0, time.UTC).UnixMilli() - 1
+	assertNear(t, pricer.Price(record).CostUsd, long*3)
+	record.TimestampMs++
+	assertNear(t, pricer.Price(record).CostUsd, long*6)
+	record.Totals.UncachedInputTokens--
+	assertNear(t, pricer.Price(record).CostUsd, short*6)
+}
+
 func TestOfficialSpeedPricingWithoutCatalogSpeedRates(t *testing.T) {
 	standard := TokenRates{4e-6, 2e-5, 4e-7, 5e-6}
 	table := RateTable{"gpt-5.6-sol": {TokenRates: standard}, "gpt-6-astra": {TokenRates: standard}, "gpt-5.5": {TokenRates: standard}, "claude-opus-4-8-20260115": {TokenRates: standard}, "deepseek-v4-flash": {TokenRates: standard}}

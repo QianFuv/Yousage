@@ -3,6 +3,7 @@ package accounting
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"yousage/internal/domain"
@@ -12,7 +13,36 @@ type TokenRates struct{ Input, Output, CacheRead, CacheCreation float64 }
 type ModelRate struct {
 	TokenRates
 	Fast, Ultrafast *TokenRates
+	Tiers           []ContextRate `json:"tiers,omitempty"`
 }
+
+// ContextRate applies to an entire request above the given input token count.
+type ContextRate struct {
+	Above int64
+	TokenRates
+}
+
+type catalogPrice struct {
+	Input      *float64 `json:"input"`
+	Output     *float64 `json:"output"`
+	CacheRead  *float64 `json:"cache_read"`
+	CacheWrite *float64 `json:"cache_write"`
+}
+
+func (price catalogPrice) rates() (TokenRates, bool) {
+	if !validPrice(price.Input) || !validPrice(price.Output) {
+		return TokenRates{}, false
+	}
+	read, write := *price.Input, *price.Input
+	if validPrice(price.CacheRead) {
+		read = *price.CacheRead
+	}
+	if validPrice(price.CacheWrite) {
+		write = *price.CacheWrite
+	}
+	return TokenRates{*price.Input / 1e6, *price.Output / 1e6, read / 1e6, write / 1e6}, true
+}
+
 type RateTable map[string]ModelRate
 type CategoryCost struct {
 	Input      float64 `json:"input"`
@@ -40,10 +70,14 @@ func ParseModelsDevCatalog(data []byte) (RateTable, error) {
 	var catalog map[string]struct {
 		Models map[string]struct {
 			Cost *struct {
-				Input      *float64 `json:"input"`
-				Output     *float64 `json:"output"`
-				CacheRead  *float64 `json:"cache_read"`
-				CacheWrite *float64 `json:"cache_write"`
+				catalogPrice
+				Tiers []struct {
+					catalogPrice
+					Tier struct {
+						Type string `json:"type"`
+						Size int64  `json:"size"`
+					} `json:"tier"`
+				} `json:"tiers"`
 			} `json:"cost"`
 		} `json:"models"`
 	}
@@ -64,17 +98,19 @@ func ParseModelsDevCatalog(data []byte) (RateTable, error) {
 		for id, model := range catalog[provider].Models {
 			cost := model.Cost
 			key := bareName(strings.ToLower(strings.TrimSpace(id)))
-			if cost == nil || key == "" || !validPrice(cost.Input) || !validPrice(cost.Output) {
+			if cost == nil || key == "" {
 				continue
 			}
-			read, write := *cost.Input, *cost.Input
-			if validPrice(cost.CacheRead) {
-				read = *cost.CacheRead
+			base, ok := cost.rates()
+			if !ok {
+				continue
 			}
-			if validPrice(cost.CacheWrite) {
-				write = *cost.CacheWrite
+			rate := ModelRate{TokenRates: base}
+			for _, tier := range cost.Tiers {
+				if prices, ok := tier.rates(); ok && tier.Tier.Type == "context" && tier.Tier.Size > 0 {
+					rate.Tiers = append(rate.Tiers, ContextRate{Above: tier.Tier.Size, TokenRates: prices})
+				}
 			}
-			rate := ModelRate{TokenRates: TokenRates{*cost.Input / 1e6, *cost.Output / 1e6, read / 1e6, write / 1e6}}
 			listings[key] = append(listings[key], listing{strings.ToLower(provider), rate})
 		}
 	}
@@ -122,7 +158,7 @@ func sameRate(first, second ModelRate) bool {
 		}
 		return *first == *second
 	}
-	return first.TokenRates == second.TokenRates && equal(first.Fast, second.Fast) && equal(first.Ultrafast, second.Ultrafast)
+	return first.TokenRates == second.TokenRates && slices.Equal(first.Tiers, second.Tiers) && equal(first.Fast, second.Fast) && equal(first.Ultrafast, second.Ultrafast)
 }
 func bareName(key string) string { index := strings.LastIndex(key, "/"); return key[index+1:] }
 func LookupRate(table RateTable, model string) *ModelRate {
@@ -179,15 +215,33 @@ func recordRate(table, overrides RateTable, record domain.Record) (*ModelRate, b
 		model = record.RateModel
 	}
 	if rate, exists := overrides[strings.TrimSpace(record.Model)]; exists {
-		rate = withOfficialSpeeds(rate, model)
 		return &rate, true
 	}
 	rate := LookupRate(table, model)
 	if rate == nil {
 		return nil, false
 	}
-	priced := withOfficialSpeeds(*rate, model)
-	return &priced, false
+	return rate, false
+}
+
+// requestRate chooses context and speed prices after the shared model lookup.
+func requestRate(base ModelRate, record domain.Record) ModelRate {
+	input := record.Totals.UncachedInputTokens + record.Totals.CachedInputTokens + record.Totals.CacheCreationTokens
+	var threshold int64
+	for _, tier := range base.Tiers {
+		if input > tier.Above && tier.Above > threshold {
+			base.TokenRates = tier.TokenRates
+			threshold = tier.Above
+		}
+	}
+	if record.Speed == "standard" || record.Speed == "" {
+		return base
+	}
+	model := record.RateModel
+	if model == "" {
+		model = record.Model
+	}
+	return withOfficialSpeeds(base, model, record.TimestampMs)
 }
 
 // Price computes exact request costs using model, override and reported-cost precedence.
@@ -208,14 +262,15 @@ func priceWithRate(rate *ModelRate, hasOverride bool, record domain.Record) Pric
 		}
 		return PricedUsage{CostSource: "unpriced"}
 	}
-	category := categoryCost(record.Totals, ratesAt(*rate, record.Speed))
+	selected := requestRate(*rate, record)
+	category := categoryCost(record.Totals, ratesAt(selected, record.Speed))
 	list := category.total()
 	if reported != nil && list <= 0 {
 		return PricedUsage{CostUsd: *reported, CostSource: "providerReported"}
 	}
 	cost, source, scale, premium := list, "modelPriced", 1.0, 0.0
 	if record.Speed != "standard" {
-		premium = list - categoryCost(record.Totals, rate.TokenRates).total()
+		premium = list - categoryCost(record.Totals, selected.TokenRates).total()
 	}
 	if reported != nil {
 		cost, source, scale = *reported, "providerReported", *reported/list
@@ -238,7 +293,7 @@ func savingsWithRate(rate *ModelRate, record domain.Record) float64 {
 	if rate == nil {
 		return 0
 	}
-	rates := ratesAt(*rate, record.Speed)
+	rates := ratesAt(requestRate(*rate, record), record.Speed)
 	return float64(record.Totals.CachedInputTokens) * (rates.Input - rates.CacheRead)
 }
 func ResolveAliases(aliases map[string]string) map[string]string {
@@ -273,7 +328,7 @@ func rewriteWithRate(rate *ModelRate, record domain.Record, tokens int64, isCrea
 	if rate == nil {
 		return 0
 	}
-	rates := ratesAt(*rate, record.Speed)
+	rates := ratesAt(requestRate(*rate, record), record.Speed)
 	difference := rates.Input - rates.CacheRead
 	if isCreation {
 		difference = rates.CacheCreation - rates.CacheRead
@@ -299,7 +354,7 @@ func NewPricer(rates, overrides RateTable) *Pricer {
 	return &Pricer{rates: rates, overrides: overrides, resolved: map[rateKey]resolvedRate{}}
 }
 
-// resolve reuses model normalization and official speed multipliers across requests.
+// resolve caches only model-level data shared across requests.
 func (pricer *Pricer) resolve(record domain.Record) resolvedRate {
 	key := rateKey{record.Model, record.RateModel}
 	held, exists := pricer.resolved[key]
