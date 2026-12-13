@@ -33,6 +33,7 @@ type lineStream struct {
 	hasNewline, isEnded bool
 	pending             byte
 	hasPending          bool
+	readError           error
 }
 
 func (stream *lineStream) read() (byte, error) {
@@ -51,6 +52,9 @@ func (stream *lineStream) read() (byte, error) {
 	value, err := stream.reader.ReadByte()
 	if err != nil {
 		stream.isEnded = true
+		if !errors.Is(err, io.EOF) {
+			stream.readError = err
+		}
 		return 0, err
 	}
 	stream.bytes++
@@ -73,6 +77,9 @@ func (stream *lineStream) nonspace() (byte, error) {
 	}
 }
 func (stream *lineStream) drain() error {
+	if stream.readError != nil {
+		return stream.readError
+	}
 	for {
 		_, err := stream.read()
 		if err != nil {

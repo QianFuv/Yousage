@@ -230,6 +230,9 @@ func (service *Service) DetectProviders(ctx context.Context) ([]ProviderDetectio
 			historyRoot := root
 			if pair.provider == domain.Codex {
 				historyRoot = filepath.Join(root, "sessions")
+				if info, err := os.Stat(filepath.Join(root, "archived_sessions")); err == nil && info.IsDir() {
+					detection.HasHistory = true
+				}
 			} else if pair.provider == domain.Claude {
 				historyRoot = filepath.Join(root, "projects")
 			}

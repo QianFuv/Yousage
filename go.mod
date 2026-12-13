@@ -5,6 +5,7 @@ go 1.26.10
 require (
 	github.com/dop251/goja v0.0.0-20261004200024-481fdb442bb4
 	github.com/fsnotify/fsnotify v1.9.0
+	github.com/klauspost/compress v1.20.5
 	github.com/wailsapp/wails/v3 v3.0.0
 	github.com/zalando/go-keyring v0.2.8
 	golang.org/x/sys v0.48.0

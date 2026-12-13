@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/klauspost/compress/zstd"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,15 +129,15 @@ func TestCollectorDedupRetentionDeletionAndRootRecovery(t *testing.T) {
 	data := sessionMeta + "\n" + turnContext + "\n" + codexUsage(11, "2026-10-06T12:00:01Z") + "\n" + codexUsage(12, "2026-10-06T12:00:01Z") + "\n" + codexUsage(11, "2026-10-06T12:00:01Z") + "\n"
 	writeHistory(t, filepath.Join(home, "sessions", "first.jsonl"), data)
 	writeHistory(t, filepath.Join(home, "sessions", "copy.jsonl"), data)
-	writeHistory(t, filepath.Join(home, "archived_sessions", "ignored.jsonl"), data)
+	writeHistory(t, filepath.Join(home, "archived_sessions", "archived.jsonl"), data)
 	writeHistory(t, filepath.Join(home, "sessions", "ignored.JSONL"), data)
 	now := time.Date(2026, 10, 6, 12, 0, 0, 0, time.UTC)
 	sources, err := collector.Scan(context.Background(), []Root{root, root}, now)
-	if err != nil || len(sources) != 1 || sources[0].ScannedFiles != 2 {
+	if err != nil || len(sources) != 1 || sources[0].ScannedFiles != 3 {
 		t.Fatal(sources, err)
 	}
 	result, err := accounting.Aggregate(sources[0].Records, accounting.AggregateOptions{Window: accounting.Window{SinceDay: "2026-10-06", UntilDay: "2026-10-06", TimeZone: "UTC"}})
-	if err != nil || result.DuplicatesDropped != 3 || result.Buckets[0].Totals.UncachedInputTokens != 25 || result.Buckets[0].Totals.OutputTokens != 12 {
+	if err != nil || result.DuplicatesDropped != 6 || result.Buckets[0].Totals.UncachedInputTokens != 25 || result.Buckets[0].Totals.OutputTokens != 12 {
 		t.Fatal(result, err)
 	}
 	identity := sources[0].Fingerprint
@@ -144,7 +145,7 @@ func TestCollectorDedupRetentionDeletionAndRootRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	sources, err = collector.Scan(context.Background(), []Root{root}, now)
-	if err != nil || sources[0].Status != "ok" || len(sources[0].Records) != 6 || sources[0].Fingerprint != identity {
+	if err != nil || sources[0].Status != "ok" || len(sources[0].Records) != 9 || sources[0].Fingerprint != identity {
 		t.Fatal(sources, err)
 	}
 	if err := os.MkdirAll(filepath.Join(home, "sessions"), 0700); err != nil {
@@ -161,6 +162,50 @@ func TestCollectorDedupRetentionDeletionAndRootRecovery(t *testing.T) {
 	if err != nil || len(records) != 0 {
 		t.Fatal("old cache retained indefinitely", records, err)
 	}
+}
+
+// TestCodexArchivedTail replaces a moved session only after its full archive has been decoded.
+func TestCodexArchivedTail(t *testing.T) {
+	home := t.TempDir()
+	store, err := storage.Open(filepath.Join(t.TempDir(), "usage.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	collector := Collector{Store: store, HostId: "archive"}
+	roots := []Root{{Provider: domain.Codex, Home: home}}
+	path := filepath.Join(home, "sessions", "2026", "rollout-one.jsonl")
+	content := sessionMeta + "\n" + turnContext + "\n" + codexUsage(10, "2026-12-10T00:00:00Z") + "\n"
+	writeHistory(t, path, content)
+	check := func(want int, status string) {
+		t.Helper()
+		results, err := collector.Scan(t.Context(), roots, time.Now())
+		if err != nil || len(results) != 1 || len(results[0].Records) != want || results[0].Status != status || results[0].ScannedFiles != 1 {
+			t.Fatalf("want %d records, status %s: %+v %v", want, status, results, err)
+		}
+	}
+	check(1, "ok")
+	archive := filepath.Join(home, "archived_sessions", filepath.Base(path))
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	content += codexUsage(30, "2026-12-10T00:00:01Z") + "\n"
+	writeHistory(t, archive, content)
+	check(2, "ok")
+	if err := os.Remove(archive); err != nil {
+		t.Fatal(err)
+	}
+	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer encoder.Close()
+	compressed := encoder.EncodeAll([]byte(content+codexUsage(40, "2026-12-10T00:00:02Z")+"\n"), nil)
+	writeHistory(t, archive+".zst", string(compressed[:len(compressed)-2]))
+	check(2, "partial")
+	writeHistory(t, archive+".zst", string(compressed))
+	check(3, "ok")
+	check(3, "ok")
 }
 
 func TestSynchronizeKeepsSavedFactsWithoutReturningFullHistory(t *testing.T) {

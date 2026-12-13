@@ -145,7 +145,7 @@ func (collector Collector) scan(ctx context.Context, roots []Root, now time.Time
 			continue
 		}
 		seen[physicalKey] = true
-		result, err := collector.scanSource(ctx, fingerprint, now, shouldReadRecords)
+		result, err := collector.scanSource(ctx, fingerprint, home, now, shouldReadRecords)
 		if err != nil {
 			return nil, err
 		}
@@ -174,59 +174,69 @@ func (collector Collector) scan(ctx context.Context, roots []Root, now time.Time
 }
 
 // scanSource reuses directory metadata and reads checkpoint state in one batch.
-func (collector Collector) scanSource(ctx context.Context, fingerprint domain.SourceFingerprint, now time.Time, shouldReadRecords bool) (SourceResult, error) {
+func (collector Collector) scanSource(ctx context.Context, fingerprint domain.SourceFingerprint, home string, now time.Time, shouldReadRecords bool) (SourceResult, error) {
 	result := SourceResult{Fingerprint: fingerprint, Status: "ok", Records: []domain.Record{}}
 	id := fingerprint.Id()
 	cutoff := now.Add(-90 * 24 * time.Hour)
 	paths := []string{}
 	fileInfo := map[string]os.FileInfo{}
-	walkError := filepath.WalkDir(fingerprint.ResolvedHomePath, func(path string, entry fs.DirEntry, err error) error {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if err != nil {
-			if path == fingerprint.ResolvedHomePath {
+	roots := []string{fingerprint.ResolvedHomePath}
+	if fingerprint.Provider == domain.Codex {
+		roots = append(roots, filepath.Join(home, "archived_sessions"))
+	}
+	foundRoot := false
+	for _, root := range roots {
+		walkError := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
-			result.Status = "partial"
-			result.Notice = "Some history files could not be read."
+			if err != nil {
+				if path == root {
+					return err
+				}
+				result.Status = "partial"
+				result.Notice = "Some history files could not be read."
+				return nil
+			}
+			if path == root && !entry.IsDir() {
+				return errors.New("history root is not a directory")
+			}
+			isArchive := fingerprint.Provider == domain.Codex && strings.HasSuffix(entry.Name(), ".jsonl.zst")
+			if entry.IsDir() || (!strings.HasSuffix(entry.Name(), ".jsonl") && !isArchive) {
+				return nil
+			}
+			info, err := entry.Info()
+			if entry.Type()&os.ModeSymlink != 0 {
+				info, err = os.Stat(path)
+			}
+			if err != nil {
+				result.Status = "partial"
+				return nil
+			}
+			if !info.Mode().IsRegular() {
+				return nil
+			}
+			if info.ModTime().Before(cutoff) {
+				result.SkippedFiles++
+				return nil
+			}
+			paths = append(paths, path)
+			fileInfo[path] = info
 			return nil
+		})
+		if walkError == nil {
+			foundRoot = true
+		} else if !errors.Is(walkError, fs.ErrNotExist) {
+			if ctx.Err() != nil {
+				return result, ctx.Err()
+			}
+			result.Status = "failed"
+			result.Notice = "History directory could not be read."
 		}
-		if path == fingerprint.ResolvedHomePath && !entry.IsDir() {
-			return errors.New("history root is not a directory")
-		}
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
-			return nil
-		}
-		info, err := entry.Info()
-		if entry.Type()&os.ModeSymlink != 0 {
-			info, err = os.Stat(path)
-		}
-		if err != nil {
-			result.Status = "partial"
-			return nil
-		}
-		if !info.Mode().IsRegular() {
-			return nil
-		}
-		if info.ModTime().Before(cutoff) {
-			result.SkippedFiles++
-			return nil
-		}
-		paths = append(paths, path)
-		fileInfo[path] = info
-		return nil
-	})
-	if walkError != nil {
-		if ctx.Err() != nil {
-			return result, ctx.Err()
-		}
-		result.Status = "failed"
-		result.Notice = "History directory could not be read."
-		if errors.Is(walkError, fs.ErrNotExist) {
-			result.Status = "missing"
-			result.Notice = "No transcript directory."
-		}
+	}
+	if !foundRoot && result.Status == "ok" {
+		result.Status = "missing"
+		result.Notice = "No transcript directory."
 	}
 	sort.Strings(paths)
 	checkpoints, err := collector.Store.Checkpoints(ctx, id)
@@ -234,12 +244,36 @@ func (collector Collector) scanSource(ctx context.Context, fingerprint domain.So
 		return result, err
 	}
 	previousByPath := map[string]domain.Checkpoint{}
+	moved := map[string]string{}
 	for _, checkpoint := range checkpoints {
 		previousByPath[checkpoint.Path] = checkpoint
+		if fingerprint.Provider == domain.Codex && fileInfo[checkpoint.Path] == nil {
+			name := strings.TrimSuffix(filepath.Base(checkpoint.Path), ".zst")
+			moved[name] = checkpoint.Path
+		}
 	}
+	logicalPaths := map[string]string{}
 	changed := []string{}
 	for _, path := range paths {
-		previous := previousByPath[path]
+		logical := path
+		if fingerprint.Provider == domain.Codex {
+			plain := strings.TrimSuffix(path, ".zst")
+			if plain != path && fileInfo[plain] != nil {
+				continue
+			}
+			name := filepath.Base(plain)
+			if old := moved[name]; old != "" && previousByPath[path].Revision == 0 {
+				logical = old
+				delete(moved, name)
+			} else if previousByPath[path].Revision == 0 {
+				logical = plain
+			}
+		}
+		logicalPaths[path] = logical
+		previous := previousByPath[logical]
+		if previous.Revision > 0 {
+			previousByPath[path] = previous
+		}
 		info := fileInfo[path]
 		if previous.Revision > 0 && previous.ParserVersion == ParserVersion && previous.FileSize == info.Size() && previous.ModifiedNs == info.ModTime().UnixNano() {
 			result.ScannedFiles++
@@ -252,6 +286,8 @@ func (collector Collector) scanSource(ctx context.Context, fingerprint domain.So
 		reads := readTranscriptBatch(ctx, fingerprint.Provider, id, batch, previousByPath)
 		for index, path := range batch {
 			read, readError := reads[index].value, reads[index].err
+			logical := logicalPaths[path]
+			read.Checkpoint.Path = logical
 			if readError != nil {
 				if ctx.Err() != nil {
 					return result, ctx.Err()
@@ -261,7 +297,7 @@ func (collector Collector) scanSource(ctx context.Context, fingerprint domain.So
 			}
 			seenRecords := map[string]bool{}
 			if read.IsResumed {
-				committed, err := collector.Store.CommittedFileRecords(ctx, id, path)
+				committed, err := collector.Store.CommittedFileRecords(ctx, id, logical)
 				if err != nil {
 					return result, err
 				}
@@ -349,7 +385,7 @@ func (collector Collector) scanSource(ctx context.Context, fingerprint domain.So
 	sort.Strings(filePaths)
 	result.ScannedFiles = len(filePaths)
 	for _, path := range paths {
-		if counts[path] == 0 {
+		if logicalPaths[path] != "" && counts[logicalPaths[path]] == 0 {
 			result.SkippedFiles++
 		}
 	}

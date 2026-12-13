@@ -3,8 +3,8 @@
 ## 来源与目录
 
 Codex 读取共享主目录下的 `sessions`，Claude 读取 `projects`。支持显式指定目录以及
-`CODEX_HOME` / `CLAUDE_CONFIG_DIR` 默认值。Codex 的影子认证目录和 `archived_sessions`
-不会替代其统计目录。已禁用账户的历史仍会统计。目录符号链接先解析再按物理身份去重；
+`CODEX_HOME` / `CLAUDE_CONFIG_DIR` 默认值。Codex 同时读取 `archived_sessions` 及两处的
+`.jsonl.zst` 文件。移动或压缩后，完整读取成功才替换原有缓存。已禁用账户的历史仍会统计。目录符号链接先解析再按物理身份去重；
 历史文件只以只读方式打开。
 
 Pi 的根目录直接表示会话目录：优先 `PI_CODING_AGENT_SESSION_DIR`，其次

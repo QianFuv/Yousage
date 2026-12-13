@@ -254,7 +254,7 @@ func (service *Service) localHistoryRecordsBetween(ctx context.Context, entries 
 			continue
 		}
 		modifiedSince := cutoff
-		if entry.IsSnapshot {
+		if entry.IsSnapshot || entry.Source.Fingerprint.Provider == domain.Codex {
 			modifiedSince = now.Add(-90 * 24 * time.Hour).UnixNano()
 		}
 		read := service.Store.FileUsageRecordsSince

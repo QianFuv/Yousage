@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/klauspost/compress/zstd"
 	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"yousage/internal/domain"
 )
 
@@ -57,7 +59,8 @@ func ReadTranscript(ctx context.Context, path string, provider domain.Provider, 
 		return result, errors.New("history must be a regular file")
 	}
 	state, start := InitialCodexState(), int64(0)
-	if previous.ParserVersion == ParserVersion && info.Size() > previous.FileSize && previous.Offset > 0 && previous.GuardLength > 0 {
+	isCompressed := provider == domain.Codex && strings.HasSuffix(path, ".jsonl.zst")
+	if !isCompressed && previous.ParserVersion == ParserVersion && info.Size() > previous.FileSize && previous.Offset > 0 && previous.GuardLength > 0 {
 		actual, err := guard(file, previous.Offset, previous.GuardLength)
 		if err == nil && actual == previous.Guard && json.Unmarshal(previous.Reducer, &state) == nil && state.Speed != "" {
 			start, result.IsResumed = previous.Offset, true
@@ -65,7 +68,7 @@ func ReadTranscript(ctx context.Context, path string, provider domain.Provider, 
 	}
 	if !result.IsResumed {
 		state = InitialCodexState()
-		state.TranscriptId = filepath.Base(path)
+		state.TranscriptId = strings.TrimSuffix(filepath.Base(path), ".zst")
 		state.Claude.TranscriptId = state.TranscriptId
 		if provider == domain.Pi {
 			state.Pi.TranscriptId = state.TranscriptId
@@ -73,7 +76,16 @@ func ReadTranscript(ctx context.Context, path string, provider domain.Provider, 
 	}
 	state.TailMalformedRecords = 0
 	result.Checkpoint.Offset = start
-	reader := bufio.NewReaderSize(io.NewSectionReader(file, start, info.Size()-start), 256*1024)
+	var source io.Reader = io.NewSectionReader(file, start, info.Size()-start)
+	if isCompressed {
+		decoder, err := zstd.NewReader(source, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(128<<20))
+		if err != nil {
+			return result, err
+		}
+		defer decoder.Close()
+		source = decoder
+	}
+	reader := bufio.NewReaderSize(source, 256*1024)
 	readBytes := start
 	for {
 		if err := ctx.Err(); err != nil {
@@ -145,14 +157,19 @@ func ReadTranscript(ctx context.Context, path string, provider domain.Provider, 
 			break
 		}
 	}
-	if readBytes != info.Size() {
+	if isCompressed {
+		if readBytes == 0 || result.Malformed > 0 {
+			return result, errors.New("invalid compressed history")
+		}
+		result.Checkpoint.Offset = 0
+	} else if readBytes != info.Size() {
 		return result, errors.New("history changed while reading")
 	}
-	current, err := file.Stat()
+	current, err := os.Stat(path)
 	if err != nil {
 		return result, err
 	}
-	if current.Size() < info.Size() || (current.Size() == info.Size() && !current.ModTime().Equal(info.ModTime())) {
+	if !os.SameFile(info, current) || current.Size() < info.Size() || (current.Size() == info.Size() && !current.ModTime().Equal(info.ModTime())) {
 		return result, errors.New("history rewritten while reading")
 	}
 	result.Checkpoint.Path, result.Checkpoint.FileSize, result.Checkpoint.ModifiedNs, result.Checkpoint.ParserVersion = path, info.Size(), info.ModTime().UnixNano(), ParserVersion
