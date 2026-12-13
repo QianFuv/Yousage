@@ -14,8 +14,8 @@ import (
 	"yousage/internal/domain"
 )
 
-// ParserVersion includes validated Codex cumulative counters and excludes synthetic Claude usage.
-const ParserVersion = 11
+// ParserVersion replays sessions with request-level Codex usage.
+const ParserVersion = 12
 
 type FileRead struct {
 	Checkpoint domain.Checkpoint
@@ -104,7 +104,7 @@ func ReadTranscript(ctx context.Context, path string, provider domain.Provider, 
 			parsedRecords := []domain.Record{}
 			var record *domain.Record
 			if provider == domain.Codex {
-				record = ParseCodex(projected, &lineState)
+				parsedRecords = ParseCodexLine(projected, &lineState)
 			} else if provider == domain.Pi {
 				record = ParsePi(projected, &lineState.Pi)
 			} else {
@@ -138,6 +138,9 @@ func ReadTranscript(ctx context.Context, path string, provider domain.Provider, 
 			state = lineState
 			result.Checkpoint.Offset = readBytes
 		} else {
+			if provider == domain.Codex && lineState.PendingRequest != nil {
+				result.Tail = append(result.Tail, *lineState.PendingRequest)
+			}
 			state.TailMalformedRecords = lineState.MalformedRecords - state.MalformedRecords
 			break
 		}

@@ -19,6 +19,12 @@ type CodexState struct {
 	ContextEpoch          int64            `json:"contextEpoch,omitempty"`
 	LastUsageSignature    string           `json:"lastUsageSignature"`
 	LastCumulativeUsage   *codexTokenUsage `json:"lastCumulativeUsage,omitempty"`
+	LastCumulativeAtMs    int64            `json:"lastCumulativeAtMs,omitempty"`
+	LastStartAtMs         int64            `json:"lastStartAtMs,omitempty"`
+	LastStartSignature    string           `json:"lastStartSignature,omitempty"`
+	HasRequestLedger      bool             `json:"hasRequestLedger,omitempty"`
+	PendingRequest        *domain.Record   `json:"pendingRequest,omitempty"`
+	AnonymousRequests     []domain.Record  `json:"anonymousRequests,omitempty"`
 	MalformedRecords      int              `json:"malformedRecords,omitempty"`
 	TailMalformedRecords  int              `json:"tailMalformedRecords,omitempty"`
 	SawSessionMeta        bool             `json:"sawSessionMeta"`
@@ -256,15 +262,44 @@ func (state *ClaudeState) requestStart(parentUuid string) int64 {
 	return 0
 }
 
-// ParseCodex retains quota observations independently of billable usage and measures
-// timestamped request boundaries through model response items, excluding tool execution.
-// Compacted histories start a separate loss-analysis context without changing the session identity.
-func ParseCodex(data []byte, state *CodexState) (result *domain.Record) {
+// ParseCodexLine pairs ledger requests with subsequent quota snapshots without billing both.
+func ParseCodexLine(data []byte, state *CodexState) []domain.Record {
 	var record map[string]any
 	if json.Unmarshal(data, &record) != nil {
 		return nil
 	}
 	payload := object(record["payload"])
+	kind := text(payload["type"])
+	isRequest := record["type"] == "token_usage_record"
+	isSnapshot := kind == "token_count"
+	var records []domain.Record
+	if state.PendingRequest != nil && (isRequest || isSnapshot || record["type"] == "compacted" || record["type"] == "turn_context" || record["type"] == "turn_aborted" || kind == "turn_aborted" || kind == "task_complete" || kind == "error") {
+		pending := *state.PendingRequest
+		if isSnapshot {
+			last := readCodexTokenUsage(object(payload["info"])["last_token_usage"])
+			if last != nil && last.tokens() == pending.Totals {
+				pending.QuotaBucket = text(object(payload["rate_limits"])["limit_id"])
+			}
+		}
+		records = append(records, pending)
+		state.PendingRequest = nil
+	}
+	if isRequest {
+		return append(records, readCodexRequest(record, payload, state)...)
+	}
+	if isSnapshot && len(state.AnonymousRequests) > 0 {
+		if _, ok := timestamp(record["timestamp"]); ok && object(payload["info"]) != nil {
+			records = append(records, reconcileAnonymous(payload, state)...)
+		}
+	}
+	if parsed := parseCodexEvent(record, payload, state); parsed != nil {
+		records = append(records, *parsed)
+	}
+	return records
+}
+
+// parseCodexEvent retains quota observations independently of billable usage.
+func parseCodexEvent(record, payload map[string]any, state *CodexState) (result *domain.Record) {
 	if payload == nil {
 		if record["type"] != "turn_aborted" {
 			return nil
@@ -300,6 +335,7 @@ func ParseCodex(data []byte, state *CodexState) (result *domain.Record) {
 		return nil
 	}
 	if record["type"] == "turn_context" {
+		state.HasRequestLedger = false
 		if instant, ok := timestamp(record["timestamp"]); ok && state.GenerationStartMs > 0 && state.ResponseEndMs == 0 {
 			state.GenerationStartMs = max(state.GenerationStartMs, instant)
 		}
@@ -355,11 +391,12 @@ func ParseCodex(data []byte, state *CodexState) (result *domain.Record) {
 	if usage == nil {
 		return nil
 	}
+	return codexRecord(state, instant, state.Model, usage)
+}
+
+// codexRecord charges one request and consumes only its completed model timing.
+func codexRecord(state *CodexState, instant int64, model string, usage *codexTokenUsage) *domain.Record {
 	output := usage.Output
-	totals := domain.Tokens{UncachedInputTokens: usage.Input - usage.Cached - usage.Creation, CachedInputTokens: usage.Cached, CacheCreationTokens: usage.Creation, OutputTokens: output, ReasoningTokens: usage.Reasoning}
-	if totals.Total() == 0 {
-		return nil
-	}
 	duration, ttft := int64(0), int64(0)
 	if !state.IsTimingAmbiguous && state.GenerationStartMs > 0 && state.ResponseEndMs <= instant {
 		duration = domain.ReliableGenerationMs(state.ResponseEndMs-state.GenerationStartMs, output)
@@ -373,7 +410,7 @@ func ParseCodex(data []byte, state *CodexState) (result *domain.Record) {
 		state.GenerationStartMs, state.FirstOutputMs = state.NextGenerationMs, state.NextFirstOutputMs
 	}
 	state.ResponseEndMs, state.NextGenerationMs, state.NextFirstOutputMs, state.IsTimingAmbiguous = 0, 0, 0, false
-	return &domain.Record{Provider: domain.Codex, TimestampMs: instant, Model: state.Model, SessionId: state.SessionId, ContextId: transcriptContextId(state.TranscriptId, state.ContextEpoch), Speed: state.Speed, Totals: totals, GenerationMs: duration, TtftMs: ttft}
+	return &domain.Record{Provider: domain.Codex, TimestampMs: instant, Model: model, SessionId: state.SessionId, ContextId: transcriptContextId(state.TranscriptId, state.ContextEpoch), Speed: state.Speed, Totals: usage.tokens(), GenerationMs: duration, TtftMs: ttft}
 }
 
 // clearCodexTiming invalidates timing when a turn ends or fails.
@@ -493,7 +530,7 @@ func DedupeMovedCodex(files [][]domain.Record) [][]domain.Record {
 		}
 		occurrences := map[string]int{}
 		for recordIndex, record := range records {
-			if record.Provider == domain.Codex && shared[record.SessionId] {
+			if record.Provider == domain.Codex && shared[record.SessionId] && record.DedupeKey == "" {
 				identity := []any{record.Provider, record.SessionId, record.TimestampMs, record.Model, record.Totals, record.QuotaBucket, record.IsQuotaOnly, record.ErrorKind, record.CacheTtlMs}
 				if record.IsQuotaOnly {
 					identity = append(identity, record.Quota)

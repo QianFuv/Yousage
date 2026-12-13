@@ -13,6 +13,74 @@ import (
 	"yousage/internal/storage"
 )
 
+// ParseCodex returns the single result expected by legacy snapshot fixtures.
+func ParseCodex(data []byte, state *CodexState) *domain.Record {
+	records := ParseCodexLine(data, state)
+	if len(records) == 0 {
+		return nil
+	}
+	return &records[0]
+}
+
+// TestCodexLedgerAcrossScans retains compaction, interrupted work and matching quota buckets.
+func TestCodexLedgerAcrossScans(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	first := `{"type":"token_usage_record","timestamp":"2026-12-12T00:01:00Z","payload":{"response_id":"a","model":"gpt-6.3-astra","usage":{"input_tokens":100,"output_tokens":10}}}`
+	second := `{"type":"token_usage_record","timestamp":"2026-12-12T00:01:02Z","payload":{"response_id":"b","model":"gpt-6.3-astra","usage":{"input_tokens":20,"output_tokens":5}}}`
+	snapshot := `{"type":"event_msg","timestamp":"2026-12-12T00:01:03Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":20,"output_tokens":5},"total_token_usage":{"input_tokens":20,"output_tokens":5}},"rate_limits":{"limit_id":"codex"}}}`
+	lines := []string{sessionMeta, turnContext, first, `{"type":"compacted","payload":{}}`, turnContext, second}
+	writeHistory(t, path, strings.Join(lines, "\n")+"\n")
+	read, err := ReadTranscript(t.Context(), path, domain.Codex, domain.Checkpoint{})
+	if err != nil || len(read.Records) != 1 || len(read.Tail) != 1 || read.Records[0].Model != "gpt-6.3-astra" || read.Records[0].Totals.Total() != 110 || read.Records[0].DedupeKey == "" {
+		t.Fatalf("missing compaction or unfinished request: %v %v %v", read.Records, read.Tail, err)
+	}
+	lines = append(lines, snapshot, snapshot, strings.Replace(first, `"a"`, `"c"`, 1), `{"type":"turn_aborted","timestamp":"2026-12-12T00:01:04Z","payload":{}}`)
+	writeHistory(t, path, strings.Join(lines, "\n")+"\n")
+	resumed, err := ReadTranscript(t.Context(), path, domain.Codex, read.Checkpoint)
+	if err != nil || !resumed.IsResumed || len(resumed.Records) != 4 || len(resumed.Tail) != 0 {
+		t.Fatalf("replay duplicated or dropped usage: %v %v", resumed.Records, err)
+	}
+	records := resumed.Records
+	if records[0].QuotaBucket != "codex" || records[0].Totals.Total() != 25 || !records[1].IsQuotaOnly || !records[2].IsQuotaOnly || records[3].Totals.Total() != 110 || records[0].ContextId == read.Records[0].ContextId {
+		t.Fatal(records)
+	}
+	moved := DedupeMovedCodex([][]domain.Record{records, records})
+	if moved[0][0].DedupeKey != records[0].DedupeKey {
+		t.Fatal("moving a session replaced its request identity")
+	}
+}
+
+// TestCodexAnonymousLedger requires an exact reconciliation before charging anonymous gaps.
+func TestCodexAnonymousLedger(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "anonymous.jsonl")
+	lines := []string{sessionMeta, turnContext,
+		`{"type":"token_usage_record","timestamp":"2026-12-12T00:01:00Z","payload":{"usage":{"input_tokens":15,"output_tokens":2}}}`,
+		`{"type":"token_usage_record","timestamp":"2026-12-12T00:02:00Z","payload":{"usage":{"input_tokens":12,"output_tokens":3}}}`,
+		`{"type":"event_msg","timestamp":"2026-12-12T00:02:01Z","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":12,"output_tokens":3},"total_token_usage":{"input_tokens":27,"output_tokens":5}}}}`}
+	writeHistory(t, path, strings.Join(lines, "\n")+"\n")
+	read, err := ReadTranscript(t.Context(), path, domain.Codex, domain.Checkpoint{})
+	if err != nil || len(read.Records) != 2 || read.Records[0].Totals.Total() != 17 || read.Records[1].Totals.Total() != 15 {
+		t.Fatal(read.Records, err)
+	}
+}
+
+// TestCodexRewind rejects stale starts but accepts later requests after a restored context.
+func TestCodexRewind(t *testing.T) {
+	state := InitialCodexState()
+	state.Model = "fixture"
+	for _, step := range []struct {
+		at, input, total int64
+		want             bool
+	}{
+		{1, 10, 10, true}, {2, 30, 40, true}, {1, 10, 10, false}, {3, 10, 50, true}, {4, 5, 15, true}, {5, 5, 20, true},
+	} {
+		info := map[string]any{"last_token_usage": map[string]any{"input_tokens": float64(step.input), "output_tokens": 0.0}, "total_token_usage": map[string]any{"input_tokens": float64(step.total), "output_tokens": 0.0}}
+		if got := reconcileCodexUsage(info, step.at, &state); (got != nil) != step.want {
+			t.Fatalf("step %+v returned %v", step, got)
+		}
+	}
+}
+
 // TestCodexPinnedAccountingFixture checks request reconciliation against hand-calculated usage.
 func TestCodexPinnedAccountingFixture(test *testing.T) {
 	data, err := os.ReadFile("../../tools/parity/fixtures/codex-usage.json")
