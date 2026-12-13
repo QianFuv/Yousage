@@ -132,11 +132,16 @@ func (transport fixtureTransport) RoundTrip(request *http.Request) (*http.Respon
 	return transport(request)
 }
 
+// TestRatesKeepLastGoodOnFailedRefreshAndExpireFreshness checks the download budget and cached prices.
 func TestRatesKeepLastGoodOnFailedRefreshAndExpireFreshness(test *testing.T) {
 	service := testService(test)
 	ctx := context.Background()
 	calls := 0
 	service.RateClient = &http.Client{Transport: fixtureTransport(func(request *http.Request) (*http.Response, error) {
+		deadline, ok := request.Context().Deadline()
+		if !ok || time.Until(deadline) < 15*time.Second || time.Until(deadline) > 30*time.Second {
+			test.Errorf("catalog download needs a bounded budget for slow transfers, got %v", time.Until(deadline))
+		}
 		calls++
 		if calls > 1 {
 			return nil, errors.New("fixture network failure")

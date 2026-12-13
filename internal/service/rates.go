@@ -130,7 +130,7 @@ func (service *Service) RefreshRates(ctx context.Context, request refresh.Reques
 		stop := context.AfterFunc(service.owner, cancelOwner)
 		defer stop()
 		defer cancelOwner()
-		deadline, cancel := context.WithTimeout(owner, 10*time.Second)
+		deadline, cancel := context.WithTimeout(owner, 30*time.Second)
 		defer cancel()
 		request, err := http.NewRequestWithContext(deadline, http.MethodGet, ratesUrl, nil)
 		if err != nil {
