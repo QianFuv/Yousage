@@ -140,9 +140,15 @@ func ParseClaude(data []byte) *domain.Record {
 	}
 	result := &domain.Record{Provider: domain.Claude, TimestampMs: instant, Model: model, SessionId: text(record["sessionId"]), Speed: "standard", Totals: domain.Tokens{UncachedInputTokens: integer(usage["input_tokens"]), CachedInputTokens: integer(usage["cache_read_input_tokens"]), CacheCreationTokens: integer(usage["cache_creation_input_tokens"]), OutputTokens: integer(usage["output_tokens"])}}
 	creation := object(usage["cache_creation"])
-	if integer(creation["ephemeral_1h_input_tokens"]) > 0 {
+	hourWrites := integer(creation["ephemeral_1h_input_tokens"])
+	shortWrites := integer(creation["ephemeral_5m_input_tokens"])
+	if _, exists := usage["cache_creation_input_tokens"]; !exists && hourWrites <= math.MaxInt64-shortWrites {
+		result.Totals.CacheCreationTokens = hourWrites + shortWrites
+	}
+	result.HourWriteTokens = min(hourWrites, result.Totals.CacheCreationTokens)
+	if result.HourWriteTokens > 0 {
 		result.CacheTtlMs = time.Hour.Milliseconds()
-	} else if integer(creation["ephemeral_5m_input_tokens"]) > 0 {
+	} else if shortWrites > 0 {
 		result.CacheTtlMs = (5 * time.Minute).Milliseconds()
 	}
 	messageId, hasMessageId := message["id"].(string)

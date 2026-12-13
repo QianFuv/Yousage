@@ -27,6 +27,9 @@ func TestPayloadRoundTrip(test *testing.T) {
 		record.TtftMs = random.Int63()
 		record.ContextId = "transcript.jsonl\x001"
 		record.Totals = domain.Tokens{UncachedInputTokens: random.Int63(), CachedInputTokens: random.Int63(), CacheCreationTokens: random.Int63(), OutputTokens: random.Int63(), ReasoningTokens: random.Int63()}
+		if record.Provider == domain.Claude && !record.IsQuotaOnly {
+			record.HourWriteTokens = record.Totals.CacheCreationTokens / 2
+		}
 		if index%3 != 0 {
 			cost := math.Float64frombits(random.Uint64())
 			if index%3 == 1 {
@@ -96,7 +99,7 @@ func TestPayloadRejectsCorruption(test *testing.T) {
 		data   []byte
 		lookup func(int64) (string, bool)
 	}{
-		{"unknown version", append([]byte{6}, data[1:]...), lookup},
+		{"unknown version", append([]byte{7}, data[1:]...), lookup},
 		{"trailing bytes", append(append([]byte{}, data...), 0), lookup},
 		{"missing dictionary", data, func(int64) (string, bool) { return "", false }},
 	} {

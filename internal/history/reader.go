@@ -16,8 +16,8 @@ import (
 	"yousage/internal/domain"
 )
 
-// ParserVersion replays sessions with request-level Codex usage.
-const ParserVersion = 12
+// ParserVersion replays request-level Codex usage and separate one-hour Claude cache writes.
+const ParserVersion = 13
 
 type FileRead struct {
 	Checkpoint domain.Checkpoint

@@ -79,6 +79,7 @@ type Record struct {
 	Quota           *QuotaObservation `json:"quota,omitempty"`
 	ErrorKind       string            `json:"errorKind,omitempty"`
 	CacheTtlMs      int64             `json:"cacheTtlMs,omitempty"`
+	HourWriteTokens int64             `json:"hourWriteTokens,omitempty"`
 	GenerationMs    int64             `json:"generationMs,omitempty"`
 	TtftMs          int64             `json:"ttftMs,omitempty"`
 	IsQuotaOnly     bool              `json:"quotaOnly,omitempty"`
@@ -100,6 +101,9 @@ type QuotaObservation struct {
 
 // Validate checks usage facts and the separate quota-only record variant.
 func (record Record) Validate() error {
+	if record.HourWriteTokens < 0 || record.HourWriteTokens > record.Totals.CacheCreationTokens || (record.HourWriteTokens > 0 && record.Provider != Claude) {
+		return errors.New("invalid one-hour cache write count")
+	}
 	if record.GenerationMs < 0 {
 		return errors.New("negative generation duration")
 	}

@@ -203,8 +203,10 @@ func ratesAt(rate ModelRate, speed string) TokenRates {
 	}
 	return rate.TokenRates
 }
-func categoryCost(tokens domain.Tokens, rates TokenRates) CategoryCost {
-	return CategoryCost{float64(tokens.UncachedInputTokens) * rates.Input, float64(tokens.CachedInputTokens) * rates.CacheRead, float64(tokens.CacheCreationTokens) * rates.CacheCreation, float64(tokens.OutputTokens) * rates.Output}
+func categoryCost(record domain.Record, rates TokenRates) CategoryCost {
+	tokens := record.Totals
+	write := float64(tokens.CacheCreationTokens-record.HourWriteTokens)*rates.CacheCreation + float64(record.HourWriteTokens)*rates.Input*2
+	return CategoryCost{float64(tokens.UncachedInputTokens) * rates.Input, float64(tokens.CachedInputTokens) * rates.CacheRead, write, float64(tokens.OutputTokens) * rates.Output}
 }
 func (cost CategoryCost) total() float64 {
 	return cost.Input + cost.CacheRead + cost.CacheWrite + cost.Output
@@ -263,14 +265,14 @@ func priceWithRate(rate *ModelRate, hasOverride bool, record domain.Record) Pric
 		return PricedUsage{CostSource: "unpriced"}
 	}
 	selected := requestRate(*rate, record)
-	category := categoryCost(record.Totals, ratesAt(selected, record.Speed))
+	category := categoryCost(record, ratesAt(selected, record.Speed))
 	list := category.total()
 	if reported != nil && list <= 0 {
 		return PricedUsage{CostUsd: *reported, CostSource: "providerReported"}
 	}
 	cost, source, scale, premium := list, "modelPriced", 1.0, 0.0
 	if record.Speed != "standard" {
-		premium = list - categoryCost(record.Totals, selected.TokenRates).total()
+		premium = list - categoryCost(record, selected.TokenRates).total()
 	}
 	if reported != nil {
 		cost, source, scale = *reported, "providerReported", *reported/list
@@ -332,6 +334,8 @@ func rewriteWithRate(rate *ModelRate, record domain.Record, tokens int64, isCrea
 	difference := rates.Input - rates.CacheRead
 	if isCreation {
 		difference = rates.CacheCreation - rates.CacheRead
+		longWrites := min(tokens, record.HourWriteTokens)
+		return float64(longWrites)*max(0, 2*rates.Input-rates.CacheRead) + float64(tokens-longWrites)*max(0, difference)
 	}
 	return float64(tokens) * max(0, difference)
 }

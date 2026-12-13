@@ -6,9 +6,22 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"yousage/internal/accounting"
 	"yousage/internal/domain"
 	"yousage/internal/storage"
 )
+
+// TestMixedClaudeCacheWrites prices long and short writes separately.
+func TestMixedClaudeCacheWrites(t *testing.T) {
+	record := ParseClaude([]byte(`{"type":"assistant","timestamp":"2026-12-12T10:00:00Z","message":{"model":"claude-test","usage":{"cache_creation_input_tokens":100,"cache_creation":{"ephemeral_1h_input_tokens":60,"ephemeral_5m_input_tokens":40}}}}`))
+	if record == nil {
+		t.Fatal("mixed write missing")
+	}
+	pricer := accounting.NewPricer(accounting.RateTable{"claude-test": {TokenRates: accounting.TokenRates{Input: 4, CacheCreation: 5, CacheRead: 1}}}, nil)
+	if price := pricer.Price(*record); price.CostUsd != 680 || pricer.CacheRewriteCost(*record, 100, true) != 580 {
+		t.Fatal(price)
+	}
+}
 
 // TestClaudeSyntheticUsageIsExcluded removes local placeholders even when they carry tokens and cost.
 func TestClaudeSyntheticUsageIsExcluded(test *testing.T) {
