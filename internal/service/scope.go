@@ -17,6 +17,7 @@ type scopedDriver struct {
 var ScopedDrivers = []scopedDriver{
 	{Provider: domain.Codex, Driver: "codex", Label: "Codex"},
 	{Provider: domain.Claude, Driver: "claudeAgent", Label: "Claude Code"},
+	{Provider: domain.Antigravity, Driver: "antigravity", Label: "Antigravity"},
 }
 
 // isProviderInScope reports whether history from the provider is monitored; an empty scope monitors all providers.

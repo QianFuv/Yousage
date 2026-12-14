@@ -17,7 +17,7 @@ Yousage 是一个本地运行的 AI 编程工具用量监控桌面应用。它�
 
 ### 额度监控
 
-- 显示 Codex、Claude Code 订阅账户的额度窗口、已用百分比、
+- 显示 Codex、Claude Code、Antigravity 订阅账户的额度窗口、已用百分比、
   重置时间和消耗节奏（超出 / 符合 / 低于时间窗口的均匀消耗线）。
 - 同一账户在多个来源中出现时自动合并；多个账户可汇总为“总额度”。
 - **本周期价值**：结合本机历史费用与额度变化，估算当前订阅周期的 API 等值价值，
@@ -79,6 +79,7 @@ Yousage 是一个本地运行的 AI 编程工具用量监控桌面应用。它�
 | Codex | 本地 `sessions` 会话日志 | `account/rateLimits/read`（不发起模型请求） |
 | Claude Code | 本地 `projects` 会话日志 | `initialize` / `get_usage` 控制协议 |
 | Pi | 本地 `sessions` 会话日志，含工具和摘要调用 | 原生接口不支持 |
+| Antigravity | 暂不支持 | `agy usage --json`（只显示 Gemini 组，不发起模型请求） |
 
 - 支持 Codex、Claude Code 和 Pi；旧版本保存的其他来源设置会被忽略。
 - 历史目录在每次扫描时自动解析（PATH、npm 原生包和标准环境变量位置），无需手动填写路径；

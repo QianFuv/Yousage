@@ -25,6 +25,7 @@ const PROVIDER_LABELS: Readonly<Record<string, string>> = {
   claude: "Claude Code",
   claudeAgent: "Claude Code",
   pi: "Pi",
+  antigravity: "Antigravity",
 };
 
 /** Providers whose history may live in several user-chosen session folders. */

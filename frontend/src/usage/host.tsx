@@ -50,6 +50,7 @@ export function getDriverOption(driver: string) {
         {
           codex: "Codex",
           claudeAgent: "Claude Code",
+          antigravity: "Antigravity",
         } as Record<string, string>
       )[driver] ?? driver,
   };

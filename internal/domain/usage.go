@@ -16,6 +16,8 @@ const (
 	Codex  Provider = "codex"
 	Claude Provider = "claude"
 	Pi     Provider = "pi"
+	// Antigravity is the Google Antigravity CLI (`agy`).
+	Antigravity Provider = "antigravity"
 )
 
 // SourceFingerprint identifies physical history independently of its environment connection.

@@ -19,6 +19,10 @@
   `anthropic-ratelimit-unified-5h-*` / `7d-*` 响应头读取 5 小时和 7 天额度。这是唯一会发起模型请求的路径，拿不到按模型
   划分的周额度。找不到 token 时结果为 `unsupported`，附带说明和 Claude.ai 用量页链接。
 
+- **Antigravity**：运行 `agy usage --json`（agy 1.5.22 起支持，30 秒时限），只取 Gemini 组的 5 小时和每周额度，
+  Claude 与 GPT 组不显示。同时以 10 秒时限运行 `agy login --status` 读取登录邮箱，失败时邮箱留空、不影响额度。
+  两条命令都不发起模型请求。找不到 `agy` 可执行文件时结果为 `unsupported`，不会显示为探测失败。
+
 百分比会被截断到有效范围；Codex 主额度不包含 Spark 等模型专属额度；重置时间保留 Provider 的原始单位；
 Claude 的分区窗口保留稳定 ID。探测失败时保留上次成功的额度条，
 只有明确的“不支持”结果才会替换它。没有变化的稀疏更新保留检查时间。格式错误的显式 null

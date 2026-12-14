@@ -119,8 +119,11 @@ func (service *Service) resolveExecutable(driver, explicit string) string {
 		return ""
 	}
 	command := driver
-	if driver == "claudeAgent" {
+	switch driver {
+	case "claudeAgent":
 		command = "claude"
+	case "antigravity":
+		command = "agy"
 	}
 	separator := ":"
 	if service.Platform == "windows" {
@@ -134,7 +137,7 @@ func (service *Service) resolveExecutable(driver, explicit string) string {
 		}
 	}
 	if service.Platform == "windows" {
-		for _, directory := range []string{filepath.Join(service.environmentValue("APPDATA"), "npm"), filepath.Join(service.environmentValue("LOCALAPPDATA"), "Programs", "nodejs"), filepath.Join(service.environmentValue("LOCALAPPDATA"), "Volta", "bin"), filepath.Join(service.environmentValue("LOCALAPPDATA"), "pnpm"), filepath.Join(service.Home, ".volta", "bin"), filepath.Join(service.Home, ".local", "bin"), filepath.Join(service.Home, ".bun", "bin"), filepath.Join(service.Home, "scoop", "shims"), service.environmentValue("PNPM_HOME")} {
+		for _, directory := range []string{filepath.Join(service.environmentValue("APPDATA"), "npm"), filepath.Join(service.environmentValue("LOCALAPPDATA"), "Programs", "nodejs"), filepath.Join(service.environmentValue("LOCALAPPDATA"), "Volta", "bin"), filepath.Join(service.environmentValue("LOCALAPPDATA"), "agy", "bin"), filepath.Join(service.environmentValue("LOCALAPPDATA"), "pnpm"), filepath.Join(service.Home, ".volta", "bin"), filepath.Join(service.Home, ".local", "bin"), filepath.Join(service.Home, ".bun", "bin"), filepath.Join(service.Home, "scoop", "shims"), service.environmentValue("PNPM_HOME")} {
 			if filepath.IsAbs(directory) {
 				directories = append(directories, directory)
 			}
@@ -221,7 +224,7 @@ func (service *Service) DetectProviders(ctx context.Context) ([]ProviderDetectio
 	for _, pair := range []struct {
 		driver   string
 		provider domain.Provider
-	}{{"codex", domain.Codex}, {"claudeAgent", domain.Claude}, {"pi", domain.Pi}} {
+	}{{"codex", domain.Codex}, {"claudeAgent", domain.Claude}, {"pi", domain.Pi}, {"antigravity", domain.Antigravity}} {
 		if !service.isProviderInScope(pair.provider) {
 			continue
 		}
@@ -246,6 +249,9 @@ func (service *Service) DetectProviders(ctx context.Context) ([]ProviderDetectio
 			detection.Message = "Pi history is read locally. Native quota monitoring is not supported."
 			detections = append(detections, detection)
 			continue
+		}
+		if pair.provider == domain.Antigravity {
+			detection.SupportsHistory = false
 		}
 		if detection.IsInstalled {
 			detection.Message = "Detected automatically. Account access is checked only after enabling quotas."

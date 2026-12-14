@@ -32,6 +32,14 @@ export const ZH_CN: Readonly<Record<string, string>> = {
     "超出节奏：消耗速度快于时间窗口流逝",
   "An account or settings change is running. Wait for the result before closing.":
     "账户或设置正在更改，请等待完成后再关闭。",
+  "Antigravity could not read usage. Run `agy usage` to check the sign-in.":
+    "Antigravity 无法读取用量。请运行 `agy usage` 检查登录状态。",
+  "Antigravity did not return usable Gemini quota information.":
+    "Antigravity 没有返回可用的 Gemini 额度信息。",
+  "Antigravity returned an invalid usage report.":
+    "Antigravity 返回的用量报告无效。",
+  "Antigravity usage probe timed out.": "Antigravity 用量探测超时。",
+  "Antigravity usage probe was cancelled.": "Antigravity 用量探测已取消。",
   Appearance: "外观",
   "Appearance is already saving. Try again after it finishes.":
     "外观正在保存，请稍后再试。",

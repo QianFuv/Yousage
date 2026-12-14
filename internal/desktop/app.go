@@ -135,7 +135,7 @@ func (service *App) ServiceStartup(ctx context.Context, options application.Serv
 		service.recordDiagnostic(diagnostics.Entry{Level: diagnostics.LevelError, Source: diagnostics.SourceDesktop, Event: diagnostics.EventStartup, Outcome: diagnostics.OutcomeFailed, Failure: diagnostics.FailureUnavailable})
 		return err
 	}
-	usage.Scope = []domain.Provider{domain.Codex, domain.Claude, domain.Pi}
+	usage.Scope = []domain.Provider{domain.Codex, domain.Claude, domain.Pi, domain.Antigravity}
 	usage.SetDiagnostics(service.diagnostics)
 	service.usage = usage
 	if err = service.initializeSync(ctx); err != nil {

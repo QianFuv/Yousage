@@ -45,7 +45,7 @@ func (service *Service) localConfig(ctx context.Context) (remote.Config, error) 
 		provider := byId[target.Id]
 		provider.InstanceId, provider.Driver, provider.DisplayName = target.Id, target.Driver, target.Label
 		provider.IsEnabled, provider.IsInstalled = target.IsEnabled, true
-		if target.Driver == "codex" || target.Driver == "claudeAgent" {
+		if target.Driver == "codex" || target.Driver == "claudeAgent" || target.Driver == "antigravity" {
 			provider.IsInstalled = service.isNativeInstalled(target)
 		}
 		if provider.SlashCommands == nil {
@@ -79,7 +79,7 @@ func (service *Service) nativeOptions(target NativeProvider) quota.NativeOptions
 		}
 		environment = append(environment, name+"="+value)
 	}
-	if target.Home != "" {
+	if target.Home != "" && (target.Driver == "codex" || target.Driver == "claudeAgent") {
 		name := "CODEX_HOME"
 		if target.Driver == "claudeAgent" {
 			name = "CLAUDE_CONFIG_DIR"
@@ -248,6 +248,8 @@ func (service *Service) scanLimits(ctx context.Context) (bool, error) {
 						account.Limits = quota.PreferClaudeLogin(account.Limits, login)
 					}
 					account.WorkspaceId = quota.ReadClaudeOrganization(httpOptions, target.Home)
+				case "antigravity":
+					account = quota.ProbeAntigravity(ctx, options.Process, true)
 				}
 				old := previousProviders[target.Id]
 				isProbeFailed := account.Limits.Unavailable != nil && account.Limits.Unavailable.Reason == "probeFailed"

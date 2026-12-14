@@ -14,6 +14,11 @@ export enum Provider {
     Codex = "codex",
     Claude = "claude",
     Pi = "pi",
+
+    /**
+     * Antigravity is the Google Antigravity CLI (`agy`).
+     */
+    Antigravity = "antigravity",
 };
 
 /**
