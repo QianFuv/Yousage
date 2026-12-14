@@ -96,8 +96,21 @@ func (service *Service) historyRoots(provider domain.Provider) []string {
 			return []string{filepath.Join(service.absoluteHome(directory), "sessions")}
 		}
 		return []string{filepath.Join(service.Home, ".pi", "agent", "sessions")}
+	case domain.Antigravity:
+		return service.antigravityHistoryRoots()
 	}
 	return nil
+}
+
+// antigravityHistoryRoots lists the agy CLI conversation folder and those of agy profiles T3 Code manages.
+func (service *Service) antigravityHistoryRoots() []string {
+	roots := []string{filepath.Join(service.Home, ".gemini", "antigravity-cli", "conversations")}
+	t3Home := filepath.Join(service.Home, ".t3")
+	if value := service.environmentValue("T3CODE_HOME"); value != "" {
+		t3Home = service.absoluteHome(value)
+	}
+	profiles, _ := filepath.Glob(filepath.Join(t3Home, "userdata", "providers", "antigravity", "*", "antigravity-acp", "conversations"))
+	return append(roots, profiles...)
 }
 func nativeExecutable(path, platform string) bool {
 	info, err := os.Stat(path)
@@ -249,9 +262,6 @@ func (service *Service) DetectProviders(ctx context.Context) ([]ProviderDetectio
 			detection.Message = "Pi history is read locally. Native quota monitoring is not supported."
 			detections = append(detections, detection)
 			continue
-		}
-		if pair.provider == domain.Antigravity {
-			detection.SupportsHistory = false
 		}
 		if detection.IsInstalled {
 			detection.Message = "Detected automatically. Account access is checked only after enabling quotas."

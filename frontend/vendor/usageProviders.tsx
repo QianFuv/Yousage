@@ -29,6 +29,11 @@ export const PROVIDER_PRESENTATION = {
     color: "#4d9f8a",
     driverKind: ProviderDriverKind.make("pi"),
   },
+  antigravity: {
+    label: "Antigravity",
+    color: "#4285f4",
+    driverKind: ProviderDriverKind.make("antigravity"),
+  },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;
 
 /** Stable provider reading order across charts, summaries, tables, and hover rows. */

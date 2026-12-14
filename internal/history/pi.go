@@ -99,7 +99,7 @@ func ParsePi(data []byte, state *PiState) *domain.Record {
 
 // Directory resolves a source's actual transcript directory without changing existing home semantics.
 func (root Root) Directory() string {
-	if root.Provider == domain.Pi {
+	if root.Provider == domain.Pi || root.Provider == domain.Antigravity {
 		return root.Home
 	}
 	if root.Provider == domain.Claude {

@@ -36,7 +36,7 @@ func (source SourceFingerprint) Id() string {
 
 func (provider Provider) Valid() bool {
 	switch provider {
-	case Codex, Claude, Pi:
+	case Codex, Claude, Pi, Antigravity:
 		return true
 	}
 	return false

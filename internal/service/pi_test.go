@@ -80,12 +80,15 @@ func TestPiMigrationKeepsFullSourceSettingsEditable(test *testing.T) {
 	if err := service.ensurePiHistorySource(ctx); err != nil {
 		test.Fatal(err)
 	}
+	if err := service.ensureAutomaticHistorySource(ctx, domain.Antigravity, "antigravity-history-source-version"); err != nil {
+		test.Fatal(err)
+	}
 	saved, revision, err := service.Preferences.Sources(ctx)
-	if err != nil || len(saved) != 65 || !reflect.DeepEqual(saved[:64], sources) {
+	if err != nil || len(saved) != 66 || !reflect.DeepEqual(saved[:64], sources) || saved[65].Provider != domain.Antigravity {
 		test.Fatal(saved, err)
 	}
 	if _, err := service.Preferences.SaveSources(ctx, saved, revision); err != nil {
-		test.Fatal("Pi upgrade made previously valid settings unsavable", err)
+		test.Fatal("Pi and Antigravity upgrades made previously valid settings unsavable", err)
 	}
 }
 
@@ -109,7 +112,7 @@ func TestPiFreshDefaultsAndLegacyMigration(test *testing.T) {
 		}
 		sources, _, err := service.Preferences.Sources(ctx)
 		service.Close()
-		if err != nil || !isLegacy && (len(sources) != 3 || sources[2].Provider != domain.Pi) || isLegacy && (len(sources) != 2 || sources[0].Provider != "retired" || sources[0].Root != "preserved" || sources[1].Id != "pi-auto-1") {
+		if err != nil || !isLegacy && (len(sources) != 4 || sources[2].Provider != domain.Pi || sources[3].Id != "antigravity-auto") || isLegacy && (len(sources) != 3 || sources[0].Provider != "retired" || sources[0].Root != "preserved" || sources[1].Id != "pi-auto-1" || sources[2].Id != "antigravity-auto" || !sources[2].IsAutomatic) {
 			test.Fatal(sources, err)
 		}
 	}

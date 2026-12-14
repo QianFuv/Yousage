@@ -29,6 +29,9 @@ func testService(test *testing.T) *Service {
 	if _, err = store.WriteSetting(context.Background(), "pi-history-source-version", 0, 1); err != nil {
 		test.Fatal(err)
 	}
+	if _, err = store.WriteSetting(context.Background(), "antigravity-history-source-version", 0, 1); err != nil {
+		test.Fatal(err)
+	}
 	service, err := New(context.Background(), store, nil)
 	if err != nil {
 		test.Fatal(err)

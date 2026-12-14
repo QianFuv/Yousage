@@ -122,7 +122,7 @@ const LOCAL = environment("local", {
 
 describe("Pi provider presentation", () => {
   it("is registered after the original providers with its own color and driver", () => {
-    expect(PROVIDER_ORDER).toEqual(["codex", "claude", "pi"]);
+    expect(PROVIDER_ORDER).toEqual(["codex", "claude", "pi", "antigravity"]);
     expect(PROVIDER_PRESENTATION.pi).toMatchObject({
       label: "Pi",
       driverKind: "pi",

@@ -46,6 +46,9 @@ func ReadTranscript(ctx context.Context, path string, provider domain.Provider, 
 	if !provider.Valid() {
 		return result, errors.New("unsupported transcript parser")
 	}
+	if provider == domain.Antigravity {
+		return readAntigravityDatabase(ctx, path, previous)
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return result, err

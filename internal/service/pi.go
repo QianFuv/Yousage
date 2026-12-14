@@ -11,11 +11,16 @@ import (
 	"yousage/internal/preferences"
 )
 
-// ensurePiHistorySource migrates saved sources once without restoring a source removed later.
-// Writing the marker last makes interrupted migrations safe to retry without duplicating sources.
+// ensurePiHistorySource migrates saved sources once to include automatic Pi history.
 func (service *Service) ensurePiHistorySource(ctx context.Context) error {
+	return service.ensureAutomaticHistorySource(ctx, domain.Pi, "pi-history-source-version")
+}
+
+// ensureAutomaticHistorySource adds an automatic source for a provider once, without restoring a source removed later.
+// Writing the marker last makes interrupted migrations safe to retry without duplicating sources.
+func (service *Service) ensureAutomaticHistorySource(ctx context.Context, provider domain.Provider, marker string) error {
 	var version int
-	revision, err := service.Store.ReadSetting(ctx, "pi-history-source-version", &version)
+	revision, err := service.Store.ReadSetting(ctx, marker, &version)
 	if err != nil || version >= 1 {
 		return err
 	}
@@ -23,17 +28,17 @@ func (service *Service) ensurePiHistorySource(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(sources, func(source preferences.Source) bool { return source.Provider == domain.Pi }) {
-		identity := "pi-auto"
+	if !slices.ContainsFunc(sources, func(source preferences.Source) bool { return source.Provider == provider }) {
+		identity := string(provider) + "-auto"
 		for suffix := 1; slices.ContainsFunc(sources, func(source preferences.Source) bool { return source.Id == identity }); suffix++ {
-			identity = "pi-auto-" + strconv.Itoa(suffix)
+			identity = string(provider) + "-auto-" + strconv.Itoa(suffix)
 		}
-		sources = append(sources, preferences.Source{Id: identity, Provider: domain.Pi, IsEnabled: true, IsAutomatic: true})
+		sources = append(sources, preferences.Source{Id: identity, Provider: provider, IsEnabled: true, IsAutomatic: true})
 		if _, err := service.Store.WriteSetting(ctx, "sources", sourceRevision, sources); err != nil {
 			return err
 		}
 	}
-	_, err = service.Store.WriteSetting(ctx, "pi-history-source-version", revision, 1)
+	_, err = service.Store.WriteSetting(ctx, marker, revision, 1)
 	return err
 }
 

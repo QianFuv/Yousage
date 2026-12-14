@@ -11,6 +11,14 @@ Pi 的根目录直接表示会话目录：优先 `PI_CODING_AGENT_SESSION_DIR`�
 `PI_CODING_AGENT_DIR/sessions`，默认 `~/.pi/agent/sessions`。支持多个显式 Pi 目录，
 包括通过 CLI `--session-dir` 指定的位置；不会额外拼接一个 `sessions` 子目录。
 
+Antigravity 的根目录同样直接表示会话目录：默认是 agy CLI 的 `~/.gemini/antigravity-cli/conversations`，
+外加 T3 Code 管理的每个 agy 配置下的 `antigravity-acp/conversations`。递归读取其中的 `.db` 文件。
+每个会话是一个 SQLite 数据库，以只读事务打开；`gen_metadata.data` 与 `steps.metadata` 中的 protobuf
+提供模型、时间和用量。没有模型名的行按会话内学到的模型 ID 命名，其次查内置 ID 表；
+共享响应 ID 的生成行和步骤行合并为一个请求，各类 Token 取最大值。agy 先写 WAL，
+因此变化检测使用数据库与非空 WAL 的合计大小和最新修改时间；文件变化后整库重读并替换该文件的已存事实。
+无法解码的行计入 `malformedLines`。旧版 `.pb` 会话不读取。
+
 ## 增量读取
 
 流式 JSON 投影会校验语法，但在读取过程中丢弃未选中的工具文本，因此不受导入大小限制。

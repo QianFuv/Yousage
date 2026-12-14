@@ -79,14 +79,18 @@ Yousage 是一个本地运行的 AI 编程工具用量监控桌面应用。它�
 | Codex | 本地 `sessions` 会话日志 | `account/rateLimits/read`（不发起模型请求） |
 | Claude Code | 本地 `projects` 会话日志 | `initialize` / `get_usage` 控制协议 |
 | Pi | 本地 `sessions` 会话日志，含工具和摘要调用 | 原生接口不支持 |
-| Antigravity | 暂不支持 | `agy usage --json`（只显示 Gemini 组，不发起模型请求） |
+| Antigravity | 本地会话数据库 `conversations/*.db`（agy CLI 与 T3 Code 管理的 agy） | `agy usage --json`（只显示 Gemini 组，不发起模型请求） |
 
-- 支持 Codex、Claude Code 和 Pi；旧版本保存的其他来源设置会被忽略。
+- 支持 Codex、Claude Code、Pi 和 Antigravity；旧版本保存的其他来源设置会被忽略。
 - 历史目录在每次扫描时自动解析（PATH、npm 原生包和标准环境变量位置），无需手动填写路径；
   已有的自定义路径会保留，直到你主动改回自动识别。
 - Pi 默认读取 `~/.pi/agent/sessions`，优先使用 `PI_CODING_AGENT_SESSION_DIR`，其次使用
   `PI_CODING_AGENT_DIR` 下的 `sessions`。设置中可添加多个自定义 Pi 会话目录，覆盖
   `--session-dir` 等自定义位置；自定义目录直接指向会话文件所在文件夹。
+- Antigravity 读取 `~/.gemini/antigravity-cli/conversations`，以及 T3 Code 为 agy 建立的
+  `~/.t3/userdata/providers/antigravity/*/antigravity-acp/conversations`（`T3CODE_HOME` 可改变 `~/.t3`）。
+  只读打开每个会话的 SQLite 数据库，从生成和步骤元数据中取 Token；同一请求的多份记录合并为一条。
+  旧版 `.pb` 会话格式无法读取。
 - Pi 的模型保留后端名称，分叉复制的条目只统计一次；日志费用为零或缺失时按模型价格估算。
   日志不能证明实际支付方式的费用会单独标记，也不会把消息时间戳当作生成耗时。
 - 历史读取全部为只读，增量解析，保留最近 90 天；读取失败时保留已缓存的数据。

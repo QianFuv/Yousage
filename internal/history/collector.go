@@ -203,11 +203,17 @@ func (collector Collector) scanSource(ctx context.Context, fingerprint domain.So
 				return errors.New("history root is not a directory")
 			}
 			isArchive := fingerprint.Provider == domain.Codex && strings.HasSuffix(entry.Name(), ".jsonl.zst")
-			if entry.IsDir() || (!strings.HasSuffix(entry.Name(), ".jsonl") && !isArchive) {
+			isTranscript := strings.HasSuffix(entry.Name(), ".jsonl") || isArchive
+			if fingerprint.Provider == domain.Antigravity {
+				isTranscript = strings.HasSuffix(entry.Name(), ".db")
+			}
+			if entry.IsDir() || !isTranscript {
 				return nil
 			}
 			info, err := entry.Info()
-			if entry.Type()&os.ModeSymlink != 0 {
+			if fingerprint.Provider == domain.Antigravity {
+				info, err = AntigravityDatabaseStat(path)
+			} else if entry.Type()&os.ModeSymlink != 0 {
 				info, err = os.Stat(path)
 			}
 			if err != nil {
