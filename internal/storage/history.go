@@ -140,6 +140,11 @@ func (store *Store) FileCodexRecordsBetween(ctx context.Context, sourceId string
 	return store.cachedFileRecords(ctx, sourceId, modifiedSinceNs, sinceMs, untilMs, true, false, isMainBucketOnly)
 }
 
+// FileCodexUsageRecordsBetween excludes quota-only events before decoding usage facts in the timestamp range.
+func (store *Store) FileCodexUsageRecordsBetween(ctx context.Context, sourceId string, modifiedSinceNs, sinceMs, untilMs int64) (map[string][]domain.Record, error) {
+	return store.cachedFileRecords(ctx, sourceId, modifiedSinceNs, sinceMs, untilMs, true, true, false)
+}
+
 // latestQuotaCache remains valid until facts change or a future observation becomes eligible.
 type latestQuotaCache struct {
 	key              string

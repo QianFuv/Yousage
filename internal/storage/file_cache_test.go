@@ -53,6 +53,17 @@ func TestDecodedFileCacheMatchesOrderedSql(test *testing.T) {
 					if err != nil || !reflect.DeepEqual(got, want) {
 						test.Fatalf("cache changed SQL output: got %+v want %+v %v", got, want, err)
 					}
+					if main {
+						continue
+					}
+					want, err = store.fileRecords(ctx, fileRecordSelect+` JOIN checkpoints c ON c.file_id=f.id WHERE f.source_id=? AND c.modified_ns>=? AND r.timestamp_ms>=? AND r.timestamp_ms<=? AND r.quota_only=0 ORDER BY f.path,r.is_tail,r.ordinal`, id, cutoff, bounds[0], bounds[1])
+					if err != nil {
+						test.Fatal(err)
+					}
+					got, err = store.FileCodexUsageRecordsBetween(ctx, id, cutoff, bounds[0], bounds[1])
+					if err != nil || !reflect.DeepEqual(got, want) {
+						test.Fatalf("usage range read differs: got %+v want %+v %v", got, want, err)
+					}
 				}
 			}
 			want, err := store.fileRecords(ctx, fileRecordSelect+` JOIN checkpoints c ON c.file_id=f.id WHERE f.source_id=? AND c.modified_ns>=? AND r.quota_only=0 ORDER BY f.path,r.is_tail,r.ordinal`, id, cutoff)

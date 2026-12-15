@@ -264,8 +264,10 @@ func (service *Service) localHistoryRecordsBetween(ctx context.Context, entries 
 		}
 		var fileRecords map[string][]domain.Record
 		var err error
-		if entry.Source.Fingerprint.Provider == domain.Codex {
-			fileRecords, err = service.Store.FileCodexRecordsBetween(ctx, id, modifiedSince, recordCutoff, now.UnixMilli(), shouldIncludeQuota)
+		if entry.Source.Fingerprint.Provider == domain.Codex && shouldIncludeQuota {
+			fileRecords, err = service.Store.FileCodexRecordsBetween(ctx, id, modifiedSince, recordCutoff, now.UnixMilli(), true)
+		} else if entry.Source.Fingerprint.Provider == domain.Codex {
+			fileRecords, err = service.Store.FileCodexUsageRecordsBetween(ctx, id, modifiedSince, recordCutoff, now.UnixMilli())
 		} else {
 			fileRecords, err = read(ctx, id, modifiedSince)
 		}
