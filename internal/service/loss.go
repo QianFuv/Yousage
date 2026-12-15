@@ -126,15 +126,7 @@ func (service *Service) lossHorizon(ctx context.Context, entries []sourceIndex, 
 	if err != nil {
 		return lossHorizon{}, err
 	}
-	recordCount := 0
-	for _, sourceRecords := range bySource {
-		recordCount += len(sourceRecords)
-	}
-	records := make([]domain.Record, 0, recordCount)
-	for _, sourceRecords := range bySource {
-		records = append(records, sourceRecords...)
-	}
-	horizon := buildLossHorizon(records, accounting.AggregateOptions{Rates: rates.Rates}, now)
+	horizon := buildLossHorizon(bySource, accounting.AggregateOptions{Rates: rates.Rates}, now)
 	service.lossCache = lossHorizonCache{key: key, value: horizon, reportValidity: reportValidity{since: now, until: service.Store.CachedHistoryValidUntil(ids, now)}}
 	return horizon, nil
 }
@@ -189,40 +181,56 @@ type lossHorizon struct {
 
 // analyzeLoss compares requests only within one native transcript context and assigns losses to window buckets.
 func analyzeLoss(records []domain.Record, options accounting.AggregateOptions, now time.Time) LossReport {
-	return projectLoss(buildLossHorizon(records, options, now), options.Window, now)
+	return projectLoss(buildLossHorizon([][]domain.Record{records}, options, now), options.Window, now)
+}
+
+// lossRecord locates one record in the grouped input without copying it.
+type lossRecord struct {
+	group, index int
 }
 
 // buildLossHorizon finds every cache-expiry rewrite without a window, because predecessors and
 // inherited cache lifetimes do not depend on which requests a window later shows.
-func buildLossHorizon(records []domain.Record, options accounting.AggregateOptions, now time.Time) lossHorizon {
+// Groups are read in order and never modified; sessions hold positions instead of record copies.
+func buildLossHorizon(groups [][]domain.Record, options accounting.AggregateOptions, now time.Time) lossHorizon {
 	horizon := lossHorizon{}
 	pricer := accounting.NewPricer(options.Rates, options.Overrides)
-	sessions := map[string][]domain.Record{}
-	for _, record := range records {
-		if record.IsQuotaOnly || record.TimestampMs > now.UnixMilli() || record.ErrorKind != "" {
-			continue
+	sessions := map[string][]lossRecord{}
+	for group, records := range groups {
+		for index := range records {
+			record := &records[index]
+			if record.IsQuotaOnly || record.TimestampMs > now.UnixMilli() || record.ErrorKind != "" {
+				continue
+			}
+			if record.Totals.CacheCreationTokens != 0 {
+				horizon.writes = append(horizon.writes, lossWrite{atMs: record.TimestampMs, tokens: record.Totals.CacheCreationTokens})
+			}
+			// Unknown session identities cannot safely share predecessors.
+			if record.SessionId == "" {
+				continue
+			}
+			key := string(record.Provider) + "\x00" + record.SessionId + "\x00" + record.ContextId
+			if record.Provider == domain.Pi {
+				key = record.SourcePath + "\x00" + key
+			}
+			sessions[key] = append(sessions[key], lossRecord{group: group, index: index})
 		}
+	}
+	resolve := func(position lossRecord) domain.Record {
+		record := groups[position.group][position.index]
 		if model, exists := options.Aliases[record.Model]; exists {
 			record.Model, record.RateModel = model, ""
 		}
-		if record.Totals.CacheCreationTokens != 0 {
-			horizon.writes = append(horizon.writes, lossWrite{atMs: record.TimestampMs, tokens: record.Totals.CacheCreationTokens})
-		}
-		// Unknown session identities cannot safely share predecessors.
-		key := string(record.Provider) + "\x00" + record.SessionId + "\x00" + record.ContextId
-		if record.Provider == domain.Pi {
-			key = record.SourcePath + "\x00" + key
-		}
-		if record.SessionId == "" {
-			continue
-		}
-		sessions[key] = append(sessions[key], record)
+		return record
 	}
 	for _, session := range sessions {
-		sort.SliceStable(session, func(first, second int) bool { return session[first].TimestampMs < session[second].TimestampMs })
+		sort.SliceStable(session, func(first, second int) bool {
+			return groups[session[first].group][session[first].index].TimestampMs < groups[session[second].group][session[second].index].TimestampMs
+		})
 		var previous domain.Record
 		hasPrevious := false
-		for _, record := range session {
+		for _, position := range session {
+			record := resolve(position)
 			if hasPrevious {
 				idle := record.TimestampMs - previous.TimestampMs
 				if tokens, precision, isRewrite := cacheRewrite(previous, record); isRewrite && idle > cacheTtl(previous) {
