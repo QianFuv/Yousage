@@ -1,6 +1,7 @@
 package quota
 
 import (
+	"os"
 	"testing"
 	"yousage/internal/managedprocess"
 )
@@ -44,5 +45,15 @@ func TestAntigravityProbeWithoutExecutableIsUnsupported(t *testing.T) {
 	account := ProbeAntigravity(t.Context(), managedprocess.Options{}, true)
 	if account.Limits.Unavailable == nil || account.Limits.Unavailable.Reason != "unsupported" {
 		t.Fatal(account.Limits)
+	}
+}
+
+func TestAntigravityProbeDisablesSelfUpdate(t *testing.T) {
+	t.Setenv("AGY_CLI_DISABLE_AUTO_UPDATE", "1")
+	for _, environment := range [][]string{nil, append(os.Environ(), "agy_cli_disable_auto_update=1")} {
+		account := ProbeAntigravity(t.Context(), managedprocess.Options{Executable: codexExecutable, Environment: environment}, true)
+		if account.Limits.Unavailable != nil || len(account.Limits.Windows) != 1 {
+			t.Fatal(environment == nil, account.Limits)
+		}
 	}
 }

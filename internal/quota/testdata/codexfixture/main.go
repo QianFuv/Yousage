@@ -28,8 +28,22 @@ func child(argument string) {
 	_ = command.Start()
 }
 
+// antigravity answers agy probes only when the self-updater is disabled the way agy requires.
+func antigravity() {
+	if os.Getenv("AGY_CLI_DISABLE_AUTO_UPDATE") != "true" {
+		os.Exit(1)
+	}
+	if os.Args[1] == "usage" {
+		fmt.Println(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.5}]}]}}}`)
+	}
+}
+
 // main serves configurable native quota responses without sending model turns.
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "usage" || os.Args[1] == "login") {
+		antigravity()
+		return
+	}
 	recordPid()
 	if len(os.Args) > 1 && os.Args[1] == "grandchild" {
 		time.Sleep(time.Hour)

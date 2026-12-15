@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -19,6 +20,8 @@ const (
 	antigravityStatusLimit = 10 * time.Second
 	// antigravityOutputLimit caps captured stdout from either command.
 	antigravityOutputLimit = 256 * 1024
+	// antigravityAutoUpdateVariable turns off agy's background self-updater only when set to exactly `true`.
+	antigravityAutoUpdateVariable = "AGY_CLI_DISABLE_AUTO_UPDATE"
 )
 
 var (
@@ -36,6 +39,24 @@ var antigravityWindows = map[string]struct {
 	"weekly": {"weekly", "Weekly", 7 * 24 * 60},
 }
 
+// antigravityEnvironment disables agy's self-updater for probe runs.
+//
+// The updater runs detached from any console, and its `agy --version` check then opens a
+// visible console window on Windows. A probe that only reads usage should not update agy.
+// A nil environment inherits the current process environment, as managedprocess.Start does.
+func antigravityEnvironment(environment []string) []string {
+	if environment == nil {
+		environment = os.Environ()
+	}
+	result := make([]string, 0, len(environment)+1)
+	for _, entry := range environment {
+		if key, _, _ := strings.Cut(entry, "="); !strings.EqualFold(key, antigravityAutoUpdateVariable) {
+			result = append(result, entry)
+		}
+	}
+	return append(result, antigravityAutoUpdateVariable+"=true")
+}
+
 // ProbeAntigravity reads limits with `agy usage --json` and the account email with `agy login --status`.
 //
 // Neither command starts a model turn. A missing executable is unsupported rather than a
@@ -47,6 +68,7 @@ func ProbeAntigravity(ctx context.Context, process managedprocess.Options, isEna
 	if !isEnabled || process.Executable == "" {
 		return account
 	}
+	process.Environment = antigravityEnvironment(process.Environment)
 	var email string
 	var identity sync.WaitGroup
 	identity.Go(func() {
