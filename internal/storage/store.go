@@ -21,7 +21,7 @@ var ErrConflict = errors.New("saved state changed; reload before applying")
 // Store owns transactional facts and stable decoding identities.
 type Store struct {
 	database          *sql.DB
-	stringValues      sync.Map
+	stringValues      stringDictionary
 	latestMutex       sync.Mutex
 	latestQuotas      map[string]latestQuotaCache
 	historyMutex      sync.Mutex
@@ -140,18 +140,53 @@ func (store *Store) loadStringsFrom(ctx context.Context, query func(context.Cont
 		if err := rows.Scan(&identity, &value); err != nil {
 			return err
 		}
-		store.stringValues.Store(identity, value)
+		store.stringValues.store(identity, value)
 	}
 	return rows.Err()
 }
 
 // lookupString resolves stable identities, including facts held by earlier WAL readers.
 func (store *Store) lookupString(identity int64) (string, bool) {
-	value, exists := store.stringValues.Load(identity)
-	if !exists {
-		return "", false
+	return store.stringValues.load(identity)
+}
+
+// stringDictionary maps stable dictionary identities to their strings.
+// A plain map holds the few hundred thousand entries in far less memory than sync.Map.
+type stringDictionary struct {
+	mutex  sync.RWMutex
+	values map[int64]string
+}
+
+// load returns the string of identity when it has been read before.
+func (dictionary *stringDictionary) load(identity int64) (string, bool) {
+	dictionary.mutex.RLock()
+	defer dictionary.mutex.RUnlock()
+	value, exists := dictionary.values[identity]
+	return value, exists
+}
+
+// store remembers the string of identity.
+func (dictionary *stringDictionary) store(identity int64, value string) {
+	dictionary.mutex.Lock()
+	defer dictionary.mutex.Unlock()
+	if dictionary.values == nil {
+		dictionary.values = map[int64]string{}
 	}
-	return value.(string), true
+	dictionary.values[identity] = value
+}
+
+// reset forgets every string, as a fresh process would.
+func (dictionary *stringDictionary) reset() {
+	dictionary.mutex.Lock()
+	defer dictionary.mutex.Unlock()
+	dictionary.values = nil
+}
+
+// isEmpty reports whether no string has been read since the last reset.
+func (dictionary *stringDictionary) isEmpty() bool {
+	dictionary.mutex.RLock()
+	defer dictionary.mutex.RUnlock()
+	return len(dictionary.values) == 0
 }
 
 func (store *Store) RegisterSource(ctx context.Context, source domain.SourceFingerprint) (string, error) {
@@ -306,7 +341,7 @@ func (store *Store) CommitFileWithTail(ctx context.Context, checkpoint domain.Ch
 		return checkpoint, err
 	}
 	for value, identity := range interner.values {
-		store.stringValues.Store(identity, value)
+		store.stringValues.store(identity, value)
 	}
 
 	return checkpoint, nil

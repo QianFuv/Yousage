@@ -146,7 +146,7 @@ func TestDictionaryMissUsesRecordSnapshot(test *testing.T) {
 	if _, err := other.CommitFile(ctx, checkpoint, []domain.Record{usageRecord("new-model")}, true); err != nil {
 		test.Fatal(err)
 	}
-	store.stringValues = sync.Map{}
+	store.stringValues.reset()
 	actual, err := store.scanRecord(ctx, connection, rows, nil)
 	if err != nil || actual.Model != original.Model || actual.Quota == nil || actual.Quota.PlanType != original.Quota.PlanType || actual.Quota.Windows[0] != original.Quota.Windows[0] {
 		test.Fatal("dictionary reload left the record's WAL snapshot", err)

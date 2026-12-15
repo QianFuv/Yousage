@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"sync"
 	"testing"
 	"yousage/internal/domain"
 )
@@ -28,16 +27,14 @@ func TestLatestQuotaCacheSkipsDecode(test *testing.T) {
 		test.Fatal("future quota became eligible early", err)
 	}
 	latest.Quota.Windows[0].UsedPercent = 99
-	store.stringValues = sync.Map{}
+	store.stringValues.reset()
 	for _, until := range []int64{20, 21, 29} {
 		warm, err := store.LatestCodexQuota(ctx, id, until)
 		if err != nil || warm.TimestampMs != 10 || warm.Quota.Windows[0].UsedPercent != 10 {
 			test.Fatal("warm quota changed or caller mutated the cache", err)
 		}
 	}
-	hasDecoded := false
-	store.stringValues.Range(func(key, value any) bool { hasDecoded = true; return false })
-	if hasDecoded {
+	if !store.stringValues.isEmpty() {
 		test.Fatal("warm quota read decoded record strings")
 	}
 	latest, err = store.LatestCodexQuota(ctx, id, 30)
