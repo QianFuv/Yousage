@@ -9,7 +9,6 @@ import (
 	"math"
 	"os"
 	"slices"
-	"sort"
 	"time"
 	"yousage/internal/accounting"
 	"yousage/internal/diagnostics"
@@ -18,6 +17,7 @@ import (
 	"yousage/internal/preferences"
 	"yousage/internal/refresh"
 	"yousage/internal/remote"
+	"yousage/internal/storage"
 )
 
 type sourceIndex struct {
@@ -272,6 +272,7 @@ func (service *Service) localHistoryRecordsBetween(ctx context.Context, entries 
 	recordCutoff := max(recordSince.UnixMilli(), now.Add(-90*24*time.Hour).UnixMilli())
 	files := [][]domain.Record{}
 	owners := []int{}
+	backings := [][]domain.Record{}
 	seen := map[string]bool{}
 	for _, entry := range entries {
 		if entry.IsHidden || !entry.Source.Fingerprint.Provider.Valid() || !service.isProviderInScope(entry.Source.Fingerprint.Provider) {
@@ -286,48 +287,33 @@ func (service *Service) localHistoryRecordsBetween(ctx context.Context, entries 
 		sources = append(sources, entry.Source)
 		if entry.ShouldExcludeRecords {
 			sources[position].DistinctSessions = 0
+			backings = append(backings, nil)
 			continue
 		}
 		modifiedSince := cutoff
 		if entry.IsSnapshot || entry.Source.Fingerprint.Provider == domain.Codex {
 			modifiedSince = now.Add(-90 * 24 * time.Hour).UnixNano()
 		}
-		read := service.Store.FileUsageRecordsSince
-		if shouldIncludeQuota {
-			read = service.Store.FileRecordsSince
+		filter := storage.FileFilter{ModifiedSinceNs: modifiedSince, ShouldExcludeQuota: !shouldIncludeQuota}
+		if entry.Source.Fingerprint.Provider == domain.Codex {
+			filter.SinceMs, filter.UntilMs, filter.ShouldFilterTime, filter.IsMainBucketOnly = recordCutoff, now.UnixMilli(), true, shouldIncludeQuota
 		}
-		var fileRecords map[string][]domain.Record
-		var err error
-		if entry.Source.Fingerprint.Provider == domain.Codex && shouldIncludeQuota {
-			fileRecords, err = service.Store.FileCodexRecordsBetween(ctx, id, modifiedSince, recordCutoff, now.UnixMilli(), true)
-		} else if entry.Source.Fingerprint.Provider == domain.Codex {
-			fileRecords, err = service.Store.FileCodexUsageRecordsBetween(ctx, id, modifiedSince, recordCutoff, now.UnixMilli())
-		} else {
-			fileRecords, err = read(ctx, id, modifiedSince)
-		}
+		all, sourceFiles, err := service.Store.OrderedFileRecords(ctx, id, filter)
 		if err != nil {
 			return nil, nil, err
 		}
-		paths := make([]string, 0, len(fileRecords))
-		for path := range fileRecords {
-			paths = append(paths, path)
-		}
-		sort.Strings(paths)
-		for _, path := range paths {
-			files = append(files, fileRecords[path])
+		backings = append(backings, all)
+		for _, records := range sourceFiles {
+			files = append(files, records)
 			owners = append(owners, position)
 		}
 	}
 	deduped := history.DedupeMovedCodex(files)
+	// Each source's facts are compacted into the array it was read into. A file never contributes more
+	// facts than it holds, so the write position stays at or before the position being read.
 	bySource := make([][]domain.Record, len(sources))
-	counts := make([]int, len(sources))
-	for index, records := range deduped {
-		counts[owners[index]] += len(records)
-	}
-	for index, count := range counts {
-		if count > 0 {
-			bySource[index] = make([]domain.Record, 0, count)
-		}
+	for index := range bySource {
+		bySource[index] = backings[index][:0]
 	}
 	seenRecords := map[string]bool{}
 	for index, records := range deduped {
@@ -347,6 +333,11 @@ func (service *Service) localHistoryRecordsBetween(ctx context.Context, entries 
 			}
 			record.SourcePath = sources[owner].Fingerprint.ResolvedHomePath
 			bySource[owner] = append(bySource[owner], record)
+		}
+	}
+	for index, records := range bySource {
+		if len(records) == 0 {
+			bySource[index] = nil
 		}
 	}
 	return sources, bySource, nil
