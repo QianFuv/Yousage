@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
 	"time"
 	"yousage/internal/accounting"
@@ -104,6 +105,16 @@ func (service *Service) SpeedReport(ctx context.Context, days int, timeZone stri
 	if err != nil {
 		return SpeedReport{}, err
 	}
+	service.speedMutex.Lock()
+	defer service.speedMutex.Unlock()
+	key, ids, err := service.historyCacheKey(ctx, entries, now, "speed", window)
+	if err != nil {
+		return SpeedReport{}, err
+	}
+	slot := windowSlot(window)
+	if cached, exists := service.speedCaches[slot]; exists && cached.key == key && cached.isValid(now) {
+		return cloneSpeedReport(cached.value), nil
+	}
 	_, bySource, err := service.localHistoryRecordsBetween(ctx, entries, windowStart(window).Add(-36*time.Hour), windowStart(window).Add(-36*time.Hour), now, false)
 	if err != nil {
 		return SpeedReport{}, err
@@ -116,7 +127,31 @@ func (service *Service) SpeedReport(ctx context.Context, days int, timeZone stri
 	for _, sourceRecords := range bySource {
 		records = append(records, sourceRecords...)
 	}
-	return analyzeSpeed(records, window, now), nil
+	report := analyzeSpeed(records, window, now)
+	if service.speedCaches == nil || len(service.speedCaches) >= 16 {
+		service.speedCaches = map[string]speedReportCache{}
+	}
+	service.speedCaches[slot] = speedReportCache{key: key, value: report, reportValidity: reportValidity{since: now, until: service.Store.CachedHistoryValidUntil(ids, now)}}
+	return cloneSpeedReport(report), nil
+}
+
+// speedReportCache keeps one period's report while its history and window are unchanged.
+type speedReportCache struct {
+	key   [32]byte
+	value SpeedReport
+	reportValidity
+}
+
+// cloneSpeedReport copies every slice so callers cannot change a cached report.
+func cloneSpeedReport(report SpeedReport) SpeedReport {
+	report.Models = slices.Clone(report.Models)
+	report.Providers = slices.Clone(report.Providers)
+	report.Buckets = slices.Clone(report.Buckets)
+	for index := range report.Buckets {
+		report.Buckets[index].Models = slices.Clone(report.Buckets[index].Models)
+		report.Buckets[index].Providers = slices.Clone(report.Buckets[index].Providers)
+	}
+	return report
 }
 
 // speedKey identifies a model at one provider and billing tier.

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"slices"
@@ -27,10 +28,21 @@ type sourceIndex struct {
 	ShouldExcludeRecords bool          `json:"excludeRecords,omitempty"`
 }
 
+// reportValidity bounds a memoized report by the time interval in which its facts stay eligible.
+type reportValidity struct {
+	since, until time.Time
+}
+
+// isValid rejects clock rollback before the build and any instant at or after the next eligibility change.
+func (validity reportValidity) isValid(now time.Time) bool {
+	return !now.Before(validity.since) && now.Before(validity.until)
+}
+
 // localSummaryCache bounds unchanged aggregates by revision and time eligibility.
 type localSummaryCache struct {
-	value        remote.Summary
-	since, until time.Time
+	key   [32]byte
+	value remote.Summary
+	reportValidity
 }
 
 func (service *Service) sourceIndex(ctx context.Context) ([]sourceIndex, int64, error) {
@@ -170,22 +182,13 @@ func (service *Service) localSummary(ctx context.Context, window accounting.Wind
 	}
 	rates := service.Rates(ctx)
 	summary.Pricing = rates.Provenance(now)
-	inputs := []any{window, entries, rates.encodedRates, service.Scope, now.UTC().Format(time.DateOnly)}
-	for _, entry := range entries {
-		key, err := service.Store.HistoryCacheKey(ctx, entry.Source.Fingerprint.Id())
-		if err != nil {
-			return summary, err
-		}
-		mutation, err := service.Store.CompletedHistoryKey(ctx, entry.Source.Fingerprint.Id(), math.MaxInt64)
-		if err != nil {
-			return summary, err
-		}
-		inputs = append(inputs, sha256.Sum256([]byte(key)), mutation)
+	key, ids, err := service.historyCacheKey(ctx, entries, now, window, rates.encodedRates)
+	if err != nil {
+		return summary, err
 	}
-	encoded, _ := json.Marshal(inputs)
-	key := sha256.Sum256(encoded)
-	if service.summaryCaches != nil && service.summaryCaches[key].value.ContractVersion != 0 && !now.Before(service.summaryCaches[key].since) && now.Before(service.summaryCaches[key].until) {
-		cached := service.summaryCaches[key].value
+	slot := windowSlot(window)
+	if cached, exists := service.summaryCaches[slot]; exists && cached.key == key && cached.value.ContractVersion != 0 && cached.isValid(now) {
+		cached := cached.value
 		cached.ReadAt, cached.Pricing = summary.ReadAt, summary.Pricing
 		cached.ScanDurationMs = max(0, service.Now().Sub(now).Milliseconds())
 		return cached, nil
@@ -211,14 +214,45 @@ func (service *Service) localSummary(ctx context.Context, window accounting.Wind
 	}
 	summary.ScanDurationMs = max(0, service.Now().Sub(now).Milliseconds())
 	if service.summaryCaches == nil || len(service.summaryCaches) >= 16 {
-		service.summaryCaches = map[[32]byte]localSummaryCache{}
+		service.summaryCaches = map[string]localSummaryCache{}
 	}
-	ids := []string{}
-	for _, entry := range entries {
-		ids = append(ids, entry.Source.Fingerprint.Id())
-	}
-	service.summaryCaches[key] = localSummaryCache{value: summary, since: now, until: service.Store.CachedHistoryValidUntil(ids, now)}
+	service.summaryCaches[slot] = localSummaryCache{key: key, value: summary, reportValidity: reportValidity{since: now, until: service.Store.CachedHistoryValidUntil(ids, now)}}
 	return summary, nil
+}
+
+// historyCacheKey fingerprints the eligible history of entries for memoized reports.
+// Extra inputs distinguish report options; the UTC date bounds every key to one day.
+func (service *Service) historyCacheKey(ctx context.Context, entries []sourceIndex, now time.Time, extra ...any) ([32]byte, []string, error) {
+	inputs := append(extra, entries, service.Scope, now.UTC().Format(time.DateOnly))
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		id := entry.Source.Fingerprint.Id()
+		key, err := service.Store.HistoryCacheKey(ctx, id)
+		if err != nil {
+			return [32]byte{}, nil, err
+		}
+		mutation, err := service.Store.CompletedHistoryKey(ctx, id, math.MaxInt64)
+		if err != nil {
+			return [32]byte{}, nil, err
+		}
+		inputs = append(inputs, sha256.Sum256([]byte(key)), mutation)
+		ids = append(ids, id)
+	}
+	encoded, _ := json.Marshal(inputs)
+	return sha256.Sum256(encoded), ids, nil
+}
+
+// windowSlot names the period and zone of a window, so a rolling window replaces only its own cache entry.
+func windowSlot(window accounting.Window) string {
+	if window.Resolution == "hour" {
+		return "hour:" + window.TimeZone
+	}
+	since, sinceError := time.Parse(time.DateOnly, window.SinceDay)
+	until, untilError := time.Parse(time.DateOnly, window.UntilDay)
+	if sinceError != nil || untilError != nil {
+		return "day:" + window.TimeZone + ":" + window.SinceDay + ":" + window.UntilDay
+	}
+	return fmt.Sprintf("day:%s:%d", window.TimeZone, int(until.Sub(since).Hours()/24))
 }
 
 // localRecords shares source filtering and cross-file deduplication with cycle accounting.

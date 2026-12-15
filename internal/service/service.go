@@ -77,7 +77,11 @@ type Service struct {
 	cycleCache        cycleValueCache
 	cycleHistories    cycleHistoryCache
 	summaryMutex      sync.Mutex
-	summaryCaches     map[[32]byte]localSummaryCache
+	summaryCaches     map[string]localSummaryCache
+	lossMutex         sync.Mutex
+	lossCache         lossHorizonCache
+	speedMutex        sync.Mutex
+	speedCaches       map[string]speedReportCache
 	rateMutex         sync.Mutex
 	savedRates        savedRateCache
 	rateModels        map[string]time.Time

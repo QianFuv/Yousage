@@ -94,12 +94,38 @@ func (service *Service) LossReport(ctx context.Context, days int, timeZone strin
 	if err != nil {
 		return LossReport{}, err
 	}
-	// Retained context before the window is needed to classify its first request.
-	_, bySource, err := service.localHistoryRecords(ctx, entries, now.Add(-90*24*time.Hour), now, false)
+	horizon, err := service.lossHorizon(ctx, entries, now)
 	if err != nil {
 		return LossReport{}, err
 	}
+	return projectLoss(horizon, window, now), nil
+}
+
+// lossHorizonCache keeps the window-independent loss analysis of unchanged history.
+type lossHorizonCache struct {
+	key   [32]byte
+	value lossHorizon
+	reportValidity
+}
+
+// lossHorizon reuses one analysis of all retained facts for every period, zone and rolling minute.
+// Misses are serialized so concurrent readers do not build the same large analysis twice.
+func (service *Service) lossHorizon(ctx context.Context, entries []sourceIndex, now time.Time) (lossHorizon, error) {
+	service.lossMutex.Lock()
+	defer service.lossMutex.Unlock()
 	rates := service.Rates(ctx)
+	key, ids, err := service.historyCacheKey(ctx, entries, now, "loss", rates.encodedRates)
+	if err != nil {
+		return lossHorizon{}, err
+	}
+	if cached := service.lossCache; cached.key == key && cached.isValid(now) {
+		return cached.value, nil
+	}
+	// Retained context before any window is needed to classify its first request.
+	_, bySource, err := service.localHistoryRecords(ctx, entries, now.Add(-90*24*time.Hour), now, false)
+	if err != nil {
+		return lossHorizon{}, err
+	}
 	recordCount := 0
 	for _, sourceRecords := range bySource {
 		recordCount += len(sourceRecords)
@@ -108,7 +134,9 @@ func (service *Service) LossReport(ctx context.Context, days int, timeZone strin
 	for _, sourceRecords := range bySource {
 		records = append(records, sourceRecords...)
 	}
-	return analyzeLoss(records, accounting.AggregateOptions{Window: window, Rates: rates.Rates}, now), nil
+	horizon := buildLossHorizon(records, accounting.AggregateOptions{Rates: rates.Rates}, now)
+	service.lossCache = lossHorizonCache{key: key, value: horizon, reportValidity: reportValidity{since: now, until: service.Store.CachedHistoryValidUntil(ids, now)}}
+	return horizon, nil
 }
 
 // cacheRewrite recognizes context reuse that collapsed, independently of its cause.
@@ -147,20 +175,28 @@ func cacheTtl(previous domain.Record) int64 {
 	return CacheDefaultTtl.Milliseconds()
 }
 
+// lossWrite is one cache write that a window counts when its request falls inside the window.
+type lossWrite struct {
+	atMs, tokens int64
+}
+
+// lossHorizon holds the window-independent loss facts of all eligible records.
+// Events and writes are shared by cached reports and must not be modified.
+type lossHorizon struct {
+	events []LossEvent
+	writes []lossWrite
+}
+
 // analyzeLoss compares requests only within one native transcript context and assigns losses to window buckets.
 func analyzeLoss(records []domain.Record, options accounting.AggregateOptions, now time.Time) LossReport {
-	result := LossReport{Window: options.Window, Providers: []LossProvider{}, Days: []LossDay{}, Events: []LossEvent{}}
+	return projectLoss(buildLossHorizon(records, options, now), options.Window, now)
+}
+
+// buildLossHorizon finds every cache-expiry rewrite without a window, because predecessors and
+// inherited cache lifetimes do not depend on which requests a window later shows.
+func buildLossHorizon(records []domain.Record, options accounting.AggregateOptions, now time.Time) lossHorizon {
+	horizon := lossHorizon{}
 	pricer := accounting.NewPricer(options.Rates, options.Overrides)
-	location := accounting.Location(options.Window.TimeZone)
-	dayPositions := map[string]int{}
-	for _, label := range options.Window.BucketLabels() {
-		dayPositions[label] = len(result.Days)
-		result.Days = append(result.Days, LossDay{Day: label, Providers: []LossProviderDay{}})
-	}
-	inWindow := func(record domain.Record) bool {
-		_, isIncluded := reportBucket(options.Window, location, record.TimestampMs, now)
-		return isIncluded
-	}
 	sessions := map[string][]domain.Record{}
 	for _, record := range records {
 		if record.IsQuotaOnly || record.TimestampMs > now.UnixMilli() || record.ErrorKind != "" {
@@ -169,8 +205,8 @@ func analyzeLoss(records []domain.Record, options accounting.AggregateOptions, n
 		if model, exists := options.Aliases[record.Model]; exists {
 			record.Model, record.RateModel = model, ""
 		}
-		if inWindow(record) {
-			result.CacheWriteTokens += record.Totals.CacheCreationTokens
+		if record.Totals.CacheCreationTokens != 0 {
+			horizon.writes = append(horizon.writes, lossWrite{atMs: record.TimestampMs, tokens: record.Totals.CacheCreationTokens})
 		}
 		// Unknown session identities cannot safely share predecessors.
 		key := string(record.Provider) + "\x00" + record.SessionId + "\x00" + record.ContextId
@@ -187,11 +223,11 @@ func analyzeLoss(records []domain.Record, options accounting.AggregateOptions, n
 		var previous domain.Record
 		hasPrevious := false
 		for _, record := range session {
-			if hasPrevious && inWindow(record) {
+			if hasPrevious {
 				idle := record.TimestampMs - previous.TimestampMs
 				if tokens, precision, isRewrite := cacheRewrite(previous, record); isRewrite && idle > cacheTtl(previous) {
 					cost := pricer.CacheRewriteCost(record, tokens, record.Totals.CacheCreationTokens > 0)
-					result.Events = append(result.Events, LossEvent{Kind: "cacheExpiry", Provider: string(record.Provider), Model: record.Model, SessionId: record.SessionId, AtMs: record.TimestampMs, IdleMs: idle, Tokens: tokens, CostUsd: cost, Precision: precision})
+					horizon.events = append(horizon.events, LossEvent{Kind: "cacheExpiry", Provider: string(record.Provider), Model: record.Model, SessionId: record.SessionId, AtMs: record.TimestampMs, IdleMs: idle, Tokens: tokens, CostUsd: cost, Precision: precision})
 				}
 			}
 			current := record
@@ -202,9 +238,31 @@ func analyzeLoss(records []domain.Record, options accounting.AggregateOptions, n
 			hasPrevious = true
 		}
 	}
+	return horizon
+}
+
+// projectLoss totals the horizon's writes and rewrites inside one window and caps the detail rows.
+func projectLoss(horizon lossHorizon, window accounting.Window, now time.Time) LossReport {
+	result := LossReport{Window: window, Providers: []LossProvider{}, Days: []LossDay{}, Events: []LossEvent{}}
+	location := accounting.Location(window.TimeZone)
+	dayPositions := map[string]int{}
+	for _, label := range window.BucketLabels() {
+		dayPositions[label] = len(result.Days)
+		result.Days = append(result.Days, LossDay{Day: label, Providers: []LossProviderDay{}})
+	}
+	for _, write := range horizon.writes {
+		if _, isIncluded := reportBucket(window, location, write.atMs, now); isIncluded {
+			result.CacheWriteTokens += write.tokens
+		}
+	}
+	for _, event := range horizon.events {
+		if _, isIncluded := reportBucket(window, location, event.AtMs, now); isIncluded {
+			result.Events = append(result.Events, event)
+		}
+	}
 	providers := map[string]*LossProvider{}
 	for _, event := range result.Events {
-		day, _ := reportBucket(options.Window, location, event.AtMs, now)
+		day, _ := reportBucket(window, location, event.AtMs, now)
 		daily := &result.Days[dayPositions[day]]
 		daily.CacheExpiryUsd += event.CostUsd
 		daily.CacheExpiryCount++
