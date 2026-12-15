@@ -14,16 +14,16 @@ type decodedFile struct {
 	key        string
 	sourceId   string
 	modifiedNs int64
-	records    []*cachedRecord
+	records    []cachedRecord
 }
 
-// cachedRecord delays decoding until the fact is eligible for the requested view.
+// cachedRecord keeps a fact's compact encoding and decodes it only for views that include it.
+// Decoded facts are not retained, so the cache stays close to the size of the encoded rows.
 type cachedRecord struct {
 	data, quota []byte
 	timestamp   int64
 	bucket      string
 	isQuotaOnly bool
-	record      *domain.Record
 }
 
 // cachedFileRecords filters files before records, preserving replay and moved-file deduplication order.
@@ -76,7 +76,7 @@ func (store *Store) cachedFileRecords(ctx context.Context, sourceId string, modi
 	for offset := 0; offset < len(missing); offset += 256 {
 		batch := missing[offset:min(offset+256, len(missing))]
 		arguments := make([]any, len(batch))
-		decoded := map[int64][]*cachedRecord{}
+		decoded := map[int64][]cachedRecord{}
 		for index, file := range batch {
 			arguments[index] = file.identity
 		}
@@ -87,7 +87,7 @@ func (store *Store) cachedFileRecords(ctx context.Context, sourceId string, modi
 		}
 		for rows.Next() {
 			var identity, bucketId int64
-			record := &cachedRecord{}
+			record := cachedRecord{}
 			err := rows.Scan(&identity, &record.data, &record.timestamp, &bucketId, &record.isQuotaOnly, &record.quota)
 			if err != nil {
 				rows.Close()
@@ -120,7 +120,7 @@ func (store *Store) cachedFileRecords(ctx context.Context, sourceId string, modi
 	files := map[string][]domain.Record{}
 	for _, file := range selected {
 		cached := store.fileCache[file.identity].records
-		isEligible := func(record *cachedRecord) bool {
+		isEligible := func(record cachedRecord) bool {
 			return !(shouldFilterTime && (record.timestamp < sinceMs || record.timestamp > untilMs) || shouldExcludeQuota && record.isQuotaOnly || isMainBucketOnly && record.bucket != "" && record.bucket != "codex")
 		}
 		count := 0
@@ -137,21 +137,17 @@ func (store *Store) cachedFileRecords(ctx context.Context, sourceId string, modi
 			if !isEligible(record) {
 				continue
 			}
-			if record.record == nil {
-				decoded, err := decodeRecord(record.data, record.timestamp, record.bucket, record.isQuotaOnly, record.quota, store.lookupString)
-				if errors.Is(err, errUnknownString) {
-					if err := store.loadStringsFrom(ctx, connection.QueryContext); err != nil {
-						return nil, err
-					}
-					decoded, err = decodeRecord(record.data, record.timestamp, record.bucket, record.isQuotaOnly, record.quota, store.lookupString)
-				}
-				if err != nil {
+			decoded, err := decodeRecord(record.data, record.timestamp, record.bucket, record.isQuotaOnly, record.quota, store.lookupString)
+			if errors.Is(err, errUnknownString) {
+				if err := store.loadStringsFrom(ctx, connection.QueryContext); err != nil {
 					return nil, err
 				}
-				record.record = &decoded
-				record.data, record.quota = nil, nil
+				decoded, err = decodeRecord(record.data, record.timestamp, record.bucket, record.isQuotaOnly, record.quota, store.lookupString)
 			}
-			selectedRecords = append(selectedRecords, cloneRecord(*record.record))
+			if err != nil {
+				return nil, err
+			}
+			selectedRecords = append(selectedRecords, decoded)
 		}
 		if len(selectedRecords) > 0 {
 			files[file.path] = selectedRecords
