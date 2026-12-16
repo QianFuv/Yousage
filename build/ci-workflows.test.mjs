@@ -108,3 +108,14 @@ test("official Android signing and Relay smoke precede exact named artifact publ
   );
   assert.match(WORKFLOWS.release, /release-contract.mjs verify/);
 });
+
+test("version consistency and release-note tests run once, in Release rules", () => {
+  const workflows = Object.values(WORKFLOWS).join("\n");
+  for (const command of [
+    "node build/version.mjs check",
+    "build/release-notes.test.mjs",
+  ]) {
+    assert.equal(workflows.split(command).length - 1, 1, command);
+    assert(WORKFLOWS.ci.includes(command), command);
+  }
+});

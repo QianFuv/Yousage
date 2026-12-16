@@ -48,9 +48,6 @@ jobs:
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: "24.15.0"
-      - name: Verify version consistency
-        id: verify_version_consistency
-        run: node build/version.mjs check
       - name: Validate immutable release source
         id: context
         env:

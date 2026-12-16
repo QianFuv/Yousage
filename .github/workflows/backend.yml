@@ -47,12 +47,6 @@ jobs:
           cache-dependency-path: |
             go.mod
             go.sum
-      - name: Check version consistency
-        id: check_version_consistency
-        run: node build/version.mjs check
-      - name: Test categorized release notes
-        id: test_categorized_release_notes
-        run: node --test build/release-notes.test.mjs
       - name: Portable package layout and upgrades
         id: portable_package_layout_and_upgrades
         run: ./build/test-package-windows.ps1
