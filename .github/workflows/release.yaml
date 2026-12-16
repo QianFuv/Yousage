@@ -1,0 +1,228 @@
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  queue: max
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  # Stage 3: publish after Backend, Frontend and Package succeed in the same run.
+  context:
+    name: Validate version and source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.context.outputs.build }}
+      published: ${{ steps.context.outputs.published }}
+      version: ${{ steps.context.outputs.version }}
+    steps:
+      - name: Checkout source
+        id: checkout_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        id: set_up_node_js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.15.0"
+      - name: Validate immutable release source
+        id: context
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node build/release-contract.mjs context
+      - name: Report build-acceptance summary
+        id: report_build_acceptance_summary
+        if: always()
+        env:
+          CI_STAGE: build-acceptance
+          CI_PLATFORM: independent
+          CI_STATUS: ${{ job.status }}
+          CI_CHECKS: ${{ toJSON(steps) }}
+        run: node build/ci-report.mjs
+
+  # Publish only the accepted same-source Package artifacts; nothing is rebuilt here.
+  publish:
+    name: Publish release
+    needs: context
+    if: needs.context.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout source
+        id: checkout_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Node.js
+        id: set_up_node_js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.15.0"
+      - name: Download same-run Package artifacts
+        id: download_same_run_package_artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          path: .task/release
+      - name: Assemble and validate release assets
+        id: assemble_and_validate_release_assets
+        run: node build/release-contract.mjs assets
+      - name: Verify tested Relay image identity
+        id: verify_tested_relay_image_identity
+        env:
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gunzip --stdout .task/release/package-relay/relay-image.tar.gz | docker load
+          test "$(docker image inspect yousage-relay:ci --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$COMMIT"
+          test "$(docker image inspect yousage-relay:ci --format '{{ index .Config.Labels "org.opencontainers.image.version" }}')" = "$VERSION"
+          test "$(docker image inspect yousage-relay:ci --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
+          echo "RELAY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/yousage-relay:$VERSION" >> "$GITHUB_ENV"
+      - name: Protect immutable Relay version image
+        id: registry
+        run: node build/release-image.mjs
+      - name: Prepare categorized notes and immutable draft assets
+        id: prepare_categorized_notes_and_immutable_draft_assets
+        run: node build/release-contract.mjs prepare
+      - name: Publish tested Relay version image
+        id: publish_tested_relay_version_image
+        if: steps.registry.outputs.push == 'true'
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          docker tag yousage-relay:ci "$RELAY_IMAGE"
+          docker push "$RELAY_IMAGE"
+      - name: Publish binary release
+        id: publish
+        run: node build/release-contract.mjs publish
+      - name: Upload publication evidence
+        id: upload_publication_evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-publication-${{ github.run_attempt }}
+          include-hidden-files: true
+          path: |
+            .task/release/notes.md
+            .task/release/assets/SHA256SUMS
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Report publish summary
+        id: report_publish_summary
+        if: always()
+        env:
+          CI_STAGE: publish
+          CI_PLATFORM: windows/amd64,android/arm64,linux/amd64
+          CI_STATUS: ${{ job.status }}
+          CI_CHECKS: ${{ toJSON(steps) }}
+        run: node build/ci-report.mjs
+
+  promote:
+    name: Update latest pointers
+    needs: [context, publish]
+    if: >-
+      !cancelled() && needs.context.result == 'success' &&
+      (needs.publish.result == 'success' || needs.context.outputs.published == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.15.0"
+      - name: Protect newest stable version
+        id: latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node build/release-contract.mjs latest
+      - name: Promote tested release image
+        if: steps.latest.outputs.latest == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/yousage-relay"
+          docker pull "$image:$VERSION"
+          test "$(docker image inspect "$image:$VERSION" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')" = "$COMMIT"
+          docker tag "$image:$VERSION" "$image:latest"
+          docker push "$image:latest"
+      - name: Report publish summary
+        if: always()
+        env:
+          CI_STAGE: publish
+          CI_PLATFORM: linux/amd64
+          CI_STATUS: ${{ job.status }}
+          CI_CHECKS: ${{ toJSON(steps) }}
+        run: node build/ci-report.mjs
+
+  complete:
+    name: Confirm complete release
+    needs: [context, publish, promote]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout source
+        id: checkout_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        id: set_up_node_js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.15.0"
+      - name: Require complete publication
+        id: require_complete_publication
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node --input-type=module -e '
+          import assert from "node:assert/strict";
+          const results = JSON.parse(process.env.RESULTS);
+          assert.equal(results.context.result, "success");
+          assert.equal(results.promote.result, "success");
+          if (results.context.outputs.published !== "true")
+            assert.equal(results.publish.result, "success", "publish must succeed");
+          '
+      - name: Verify public release and exact asset membership
+        id: verify_public_release_and_exact_asset_membership
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node build/release-contract.mjs verify
+      - name: Report publish summary
+        id: report_publish_summary
+        if: always()
+        env:
+          CI_STAGE: publish
+          CI_PLATFORM: independent
+          CI_STATUS: ${{ job.status }}
+          CI_CHECKS: ${{ toJSON(steps) }}
+        run: node build/ci-report.mjs

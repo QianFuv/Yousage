@@ -7,12 +7,17 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Retry the checked-in version on main (leave empty for quality only)
-        required: false
+        description: Publish or retry the VERSION checked in on main
+        required: true
         type: string
 
 permissions:
   contents: read
+
+# Pull requests supersede their own runs; pushes to main always run to completion.
+concurrency:
+  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   # Stage 1: detect-changes.
@@ -26,13 +31,13 @@ jobs:
     steps:
       - name: Checkout source
         id: checkout_source
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - name: Set up Node.js
         id: set_up_node_js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.15.0"
       - name: Verify version consistency
@@ -57,36 +62,35 @@ jobs:
           CI_CHECKS: ${{ toJSON(steps) }}
         run: node build/ci-report.mjs
 
-  # Stage 2: quality. Release candidates cannot be cancelled by later pushes.
-  frontend:
-    name: Frontend
-    needs: release-rules
-    concurrency:
-      group: frontend-${{ needs.release-rules.outputs.release == 'true' && format('release-{0}', github.run_id) || format('quality-{0}', github.ref) }}
-      cancel-in-progress: true
-    uses: ./.github/workflows/frontend.yml
-
+  # Stage 2: quality and build-acceptance run in parallel.
   backend:
     name: Backend
     needs: release-rules
-    concurrency:
-      group: backend-${{ needs.release-rules.outputs.release == 'true' && format('release-{0}', github.run_id) || format('quality-{0}', github.ref) }}
-      cancel-in-progress: true
-    uses: ./.github/workflows/backend.yml
+    uses: ./.github/workflows/backend.yaml
 
-  # Stages 3 and 4: build-acceptance, then publish inside the reusable workflow.
+  frontend:
+    name: Frontend
+    needs: release-rules
+    uses: ./.github/workflows/frontend.yaml
+
+  package:
+    name: Package
+    needs: release-rules
+    uses: ./.github/workflows/package.yaml
+    with:
+      release: ${{ needs.release-rules.outputs.release == 'true' }}
+      version: ${{ needs.release-rules.outputs.version }}
+    secrets: inherit
+
+  # Stage 3: publish the same-run packages only for an increased version or an explicit retry.
   release:
-    name: Version release
-    needs: [release-rules, frontend, backend]
+    name: Release
+    needs: [release-rules, backend, frontend, package]
     if: needs.release-rules.outputs.release == 'true'
     permissions:
       contents: write
       packages: write
-    uses: ./.github/workflows/release.yml
+    uses: ./.github/workflows/release.yaml
     with:
       version: ${{ needs.release-rules.outputs.version }}
-    secrets:
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    secrets: inherit

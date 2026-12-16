@@ -111,7 +111,7 @@ export function assembleAssets(directory, version, source) {
     ["windows", windows],
     ["android", android],
   ]) {
-    const platformRoot = path.join(directory, platform);
+    const platformRoot = path.join(directory, `package-${platform}`);
     verifyManifest(
       platformRoot,
       source,
@@ -240,9 +240,12 @@ async function main() {
   const directory = ".task/release";
   if (mode === "assets") {
     assembleAssets(directory, version, source);
-    verifyManifest(path.join(directory, "relay"), source, "linux/amd64", [
-      "relay-image.tar.gz",
-    ]);
+    verifyManifest(
+      path.join(directory, "package-relay"),
+      source,
+      "linux/amd64",
+      ["relay-image.tar.gz"],
+    );
     return;
   }
   assert(

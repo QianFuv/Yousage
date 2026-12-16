@@ -107,7 +107,7 @@ test("only source-bound Windows and Android bytes enter the public checksums", (
     ["windows", "amd64", windows],
     ["android", "arm64", android],
   ]) {
-    const root = path.join(directory, platform);
+    const root = path.join(directory, `package-${platform}`);
     fs.mkdirSync(root);
     fs.writeFileSync(path.join(root, name), `synthetic ${platform} bytes`);
     writeManifest(root, SOURCE, `${platform}/${architecture}`);
@@ -130,7 +130,7 @@ test("only source-bound Windows and Android bytes enter the public checksums", (
   assembleAssets(directory, VERSION, SOURCE);
   fs.writeFileSync(path.join(assets, "relay-image.tar.gz"), "not public");
   assert.throws(() => validateAssets(assets, VERSION), /Unexpected public/);
-  fs.writeFileSync(path.join(directory, "android", android), "corrupt");
+  fs.writeFileSync(path.join(directory, "package-android", android), "corrupt");
   assert.throws(() => assembleAssets(directory, VERSION, SOURCE), /checksums/);
 });
 

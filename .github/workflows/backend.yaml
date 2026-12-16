@@ -1,4 +1,4 @@
-name: Reusable Go Checks
+name: Backend
 
 on:
   workflow_call:
@@ -7,8 +7,42 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Verify desktop
+  linux:
+    name: Go Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        id: check_out_source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node.js
+        id: set_up_node_js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.15.0"
+      - name: Install Go
+        id: install_go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+      - name: Test Linux relay packages
+        id: test_linux_relay_packages
+        run: go test -count=1 -timeout=5m ./internal/relay ./cmd/yousage-relay ./internal/sync
+      - name: Report quality summary
+        id: report_quality_summary
+        if: always()
+        env:
+          CI_STAGE: quality
+          CI_PLATFORM: linux/amd64
+          CI_STATUS: ${{ job.status }}
+          CI_CHECKS: ${{ toJSON(steps) }}
+        run: node build/ci-report.mjs
+
+  windows:
+    name: Go Windows
     runs-on: windows-latest
     timeout-minutes: 25
     env:
@@ -16,10 +50,10 @@ jobs:
     steps:
       - name: Preserve LF line endings
         id: preserve_lf_line_endings
-        run: git config --global core.autocrlf false
+        run: git config --global core.autocrlf input
       - name: Check out source
         id: check_out_source
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Use runner temporary storage for Go
         id: use_runner_temporary_storage_for_go
         run: |
@@ -36,12 +70,12 @@ jobs:
           ) | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Install Node.js
         id: install_node_js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24.15.0"
       - name: Install Go
         id: install_go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
           cache: false
@@ -94,40 +128,6 @@ jobs:
         env:
           CI_STAGE: quality
           CI_PLATFORM: windows/amd64
-          CI_STATUS: ${{ job.status }}
-          CI_CHECKS: ${{ toJSON(steps) }}
-        run: node build/ci-report.mjs
-
-  relay:
-    name: Test relay on Linux
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - name: Check out source
-        id: check_out_source
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - name: Set up Node.js
-        id: set_up_node_js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: "24.15.0"
-      - name: Install Go
-        id: install_go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.mod
-            go.sum
-      - name: Test Linux relay packages
-        id: test_linux_relay_packages
-        run: go test -count=1 -timeout=5m ./internal/relay ./cmd/yousage-relay ./internal/sync
-      - name: Report quality summary
-        id: report_quality_summary
-        if: always()
-        env:
-          CI_STAGE: quality
-          CI_PLATFORM: linux/amd64
           CI_STATUS: ${{ job.status }}
           CI_CHECKS: ${{ toJSON(steps) }}
         run: node build/ci-report.mjs
