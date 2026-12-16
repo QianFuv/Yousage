@@ -68,13 +68,11 @@ jobs:
 
   backend:
     name: Backend
-    needs: [release-rules, frontend]
+    needs: release-rules
     concurrency:
       group: backend-${{ needs.release-rules.outputs.release == 'true' && format('release-{0}', github.run_id) || format('quality-{0}', github.ref) }}
       cancel-in-progress: true
     uses: ./.github/workflows/backend.yml
-    with:
-      frontend_artifact_id: ${{ needs.frontend.outputs.artifact_id }}
 
   # Stages 3 and 4: build-acceptance, then publish inside the reusable workflow.
   release:

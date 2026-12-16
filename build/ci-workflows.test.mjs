@@ -33,7 +33,7 @@ test("only main version increases or explicit retries reach a successful quality
   assert.match(WORKFLOWS.ci, /format\('release-\{0\}', github.run_id\)/);
 });
 
-test("frontend gates and same-run source verification precede full desktop Go tests", () => {
+test("frontend gates run and desktop Go tests use a stub embedded frontend instead of waiting", () => {
   for (const command of [
     "pnpm --dir tools/parity test",
     ...["typecheck", "lint", "format:check", "test", "build", "build:web"].map(
@@ -49,12 +49,12 @@ test("frontend gates and same-run source verification precede full desktop Go te
     "go test -count=1 -timeout=5m ./internal/relay ./cmd/yousage-relay ./internal/sync",
   ])
     assert(WORKFLOWS.backend.includes(command), command);
-  assert.match(
+  assert.doesNotMatch(
     WORKFLOWS.backend,
-    /artifact-ids: \$\{\{ inputs.frontend_artifact_id \}\}/,
+    /download-artifact|frontend_artifact_id/,
   );
   assert(
-    WORKFLOWS.backend.indexOf("restore-frontend") <
+    WORKFLOWS.backend.indexOf("touch frontend/dist/index.html") <
       WORKFLOWS.backend.indexOf("go test -count=1 -p 1"),
   );
   assert.doesNotMatch(

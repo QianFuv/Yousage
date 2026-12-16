@@ -2,18 +2,13 @@ name: Reusable Go Checks
 
 on:
   workflow_call:
-    inputs:
-      frontend_artifact_id:
-        description: Immutable tested frontend artifact from this CI run
-        required: true
-        type: string
 
 permissions:
   contents: read
 
 jobs:
   verify:
-    name: Verify desktop and frontend
+    name: Verify desktop
     runs-on: windows-latest
     timeout-minutes: 25
     env:
@@ -61,16 +56,10 @@ jobs:
       - name: Portable package layout and upgrades
         id: portable_package_layout_and_upgrades
         run: ./build/test-package-windows.ps1
-      - name: Download tested frontend bytes
-        id: download_tested_frontend_bytes
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          artifact-ids: ${{ inputs.frontend_artifact_id }}
-          path: .task/quality
-          merge-multiple: true
-      - name: Verify and restore tested frontend bytes
-        id: verify_and_restore_tested_frontend_bytes
-        run: node build/ci-artifacts.mjs restore-frontend .task/quality
+      - name: Stub embedded frontend
+        id: stub_embedded_frontend
+        shell: bash
+        run: mkdir -p frontend/dist && touch frontend/dist/index.html
       - name: Check Go formatting
         id: check_go_formatting
         run: |

@@ -80,41 +80,11 @@ export function verifyManifest(directory, source, platform, expectedFiles) {
   return manifest;
 }
 
-/** Stage or restore tested frontend bytes without copying unrelated workspace data. */
-function frontend(mode, directory, source) {
-  const roots = ["frontend/dist", "internal/relay/web/dist"];
-  if (mode === "stage-frontend") {
-    fs.mkdirSync(directory, { recursive: true });
-    for (const root of roots)
-      fs.cpSync(root, path.join(directory, root), { recursive: true });
-    writeManifest(directory, source, "frontend");
-  } else {
-    const manifest = verifyManifest(directory, source, "frontend");
-    assert(
-      manifest.files.every((file) =>
-        roots.some((root) => file.path.startsWith(`${root}/`)),
-      ),
-      "Unexpected frontend path",
-    );
-    for (const root of roots) {
-      assert(
-        manifest.files.some((file) => file.path.startsWith(`${root}/`)),
-        `Missing ${root}`,
-      );
-      fs.cpSync(path.join(directory, root), root, { recursive: true });
-    }
-  }
-}
-
 if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(process.argv[1]).href
 ) {
   const [mode, directory, platform] = process.argv.slice(2);
-  if (["stage-frontend", "restore-frontend"].includes(mode))
-    frontend(mode, directory, process.env.GITHUB_SHA);
-  else {
-    assert.equal(mode, "manifest");
-    writeManifest(directory, process.env.GITHUB_SHA, platform);
-  }
+  assert.equal(mode, "manifest");
+  writeManifest(directory, process.env.GITHUB_SHA, platform);
 }
