@@ -13,14 +13,11 @@ permissions:
 jobs:
   frontend:
     name: Frontend checks and builds
-    runs-on: windows-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
       artifact_id: ${{ steps.artifact.outputs.artifact-id }}
     steps:
-      - name: Preserve LF line endings
-        id: preserve_lf_line_endings
-        run: git config --global core.autocrlf false
       - name: Check out source
         id: check_out_source
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -43,7 +40,6 @@ jobs:
         id: install_dependencies
         run: |
           pnpm --dir tools/parity install --frozen-lockfile
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --dir frontend install --frozen-lockfile
       - name: Reference sources and tests
         id: reference_sources_and_tests
