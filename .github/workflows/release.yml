@@ -104,18 +104,54 @@ jobs:
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
-          cache-dependency-path: |
-            go.mod
-            go.sum
+          cache: false
+      - name: Locate Go caches
+        id: go_cache
+        shell: bash
+        run: |
+          {
+            echo "modules=$(go env GOMODCACHE)"
+            echo "build=$(go env GOCACHE)"
+            echo "version=$(go env GOVERSION)"
+          } >> "$GITHUB_OUTPUT"
+      - name: Cache Go modules
+        id: cache_go_modules
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go_cache.outputs.modules }}
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ steps.go_cache.outputs.version }}-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Cache Go compilation
+        id: cache_go_compilation
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go_cache.outputs.build }}
+          key: go-build-${{ runner.os }}-${{ runner.arch }}-${{ steps.go_cache.outputs.version }}-package-${{ hashFiles('go.mod', 'go.sum') }}
+      - name: Locate wails3 tool
+        id: wails3
+        shell: bash
+        run: |
+          {
+            echo "path=$(go env GOPATH)/bin/wails3$(go env GOEXE)"
+            echo "version=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+          } >> "$GITHUB_OUTPUT"
+      - name: Cache wails3 tool
+        id: cache_wails3
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.wails3.outputs.path }}
+          key: go-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.go_cache.outputs.version }}-wails3-${{ steps.wails3.outputs.version }}
+      - name: Install wails3 tool
+        id: install_wails3_tool
+        if: steps.cache_wails3.outputs.cache-hit != 'true'
+        env:
+          WAILS_VERSION: ${{ steps.wails3.outputs.version }}
+        run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$env:WAILS_VERSION"
       - name: Install dependencies
         id: install_dependencies
         run: |
           pnpm --dir tools/parity install --frozen-lockfile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pnpm --dir frontend install --frozen-lockfile
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $wails = go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3
-          go install "github.com/wailsapp/wails/v3/cmd/wails3@$wails"
       - name: Desktop frontend
         id: desktop_frontend
         run: pnpm --dir frontend build
@@ -196,6 +232,11 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            build/android/**/*.gradle*
+            build/android/gradle.properties
+            build/android/gradle/wrapper/gradle-wrapper.properties
       - name: Install dependencies
         id: install_dependencies
         run: |

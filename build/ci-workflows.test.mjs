@@ -132,3 +132,16 @@ test("version consistency and release-note tests run once, in Release rules", ()
     assert(WORKFLOWS.ci.includes(command), command);
   }
 });
+
+test("packaging reuses cached wails3, Gradle and Windows Go modules", () => {
+  assert.match(
+    WORKFLOWS.release,
+    /if: steps.cache_wails3.outputs.cache-hit != 'true'/,
+  );
+  assert.match(WORKFLOWS.release, /key: go-tools-.*-wails3-/);
+  assert.match(WORKFLOWS.release, /cache: gradle/);
+  for (const workflow of [WORKFLOWS.backend, WORKFLOWS.release]) {
+    assert.match(workflow, /cache: false/);
+    assert.match(workflow, /path: \$\{\{ steps.go_cache.outputs.modules \}\}/);
+  }
+});
