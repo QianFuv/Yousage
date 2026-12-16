@@ -77,6 +77,19 @@ test("official Android signing and Relay smoke precede exact named artifact publ
   assert.match(WORKFLOWS.release, /apksigner.*verify --print-certs/);
   assert.match(WORKFLOWS.release, /CN=Android Debug/);
   assert.match(WORKFLOWS.release, /Relay image smoke checks passed/);
+  assert.doesNotMatch(WORKFLOWS.release, /--retry-connrefused/);
+  const readiness = [
+    "deadline=$((SECONDS + 60))",
+    "until curl --fail",
+    "python3 - <<'PY'",
+  ].map((text) => WORKFLOWS.release.indexOf(text));
+  assert(
+    readiness.every(
+      (index, order) =>
+        index >= 0 && (order === 0 || index > readiness[order - 1]),
+    ),
+    "Relay smoke waits for a bounded readiness poll that survives connection resets",
+  );
   assert.match(WORKFLOWS.release, /name: windows-release/);
   assert.match(WORKFLOWS.release, /name: android-release/);
   assert.match(WORKFLOWS.release, /name: relay-release/);
