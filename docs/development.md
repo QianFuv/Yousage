@@ -117,9 +117,11 @@ node build/version.mjs check        # 检查各副本是否一致（CI 也会检
 Android 的 versionCode 由版本号换算（主版本 × 10000 + 次版本 × 100 + 修订号），
 因此次版本号和修订号都必须小于 100。
 
-Ordinary pushes to `main` run quality checks. An increase of the configured version
-across the pushed commit range also invokes the reusable Release workflow after
-Frontend and Backend checks succeed. The release title is `Yousage v<version>`:
+Every push and pull request runs Backend, Frontend and Package in parallel; Package
+builds all three platform artifacts each time. An increase of the configured version
+across the pushed commit range builds those packages in release mode (official
+Android signing) and then invokes the reusable Release workflow, which publishes
+the same run's packages without rebuilding. The release title is `Yousage v<version>`:
 
 - `yousage_<version>_windows_amd64.zip`: Windows portable package
 - `yousage_<version>_android_arm64.apk`: officially signed Android package
@@ -132,15 +134,14 @@ with commit links and the full changelog. The ZIP retains its internal
 
 All three platform builds and the Relay image smoke test must pass before
 publication. To retry after a failure, select `main` in the **CI** workflow's manual
-dispatch and provide its checked-in version. Leave the version empty for quality
-checks only. A retry rejects a tag belonging to another commit and refuses to
+dispatch and provide its checked-in version; the version is required. A retry rejects a tag belonging to another commit and refuses to
 overwrite different existing assets. Validated assets are uploaded to a draft
 before the tested Relay version image and public release are published. These
 external writes are sequential; a failure can leave a draft or version image for
 inspection. An older retry cannot replace a newer release's `latest` pointer.
 
 After a partial draft upload, use **Re-run failed jobs** on the original workflow
-run to reuse the exact accepted platform artifact IDs (retained for fourteen
+run to reuse the exact accepted `package-*` artifacts (retained for fourteen
 days). A new dispatch cannot resume another run's partially uploaded draft,
 because rebuilt archives may contain different timestamps. Existing Relay
 version images are preserved when content matches and rejected when it differs.
@@ -148,7 +149,8 @@ version images are preserved when content matches and rejected when it differs.
 Android 安装包必须用固定的发布密钥签名，换了密钥的新版本无法覆盖安装旧版本。在仓库的
 Actions Secrets 中配置 `ANDROID_KEYSTORE_BASE64`（keystore 文件的 Base64）、
 `ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS` 和 `ANDROID_KEY_PASSWORD`；
-缺少任一项时发布会失败，不会退回调试密钥。
+缺少任一项时发布会失败，不会退回调试密钥。非发布运行构建的 APK 不读取这些密钥，由调试密钥签名，
+仅作为 CI 产物。
 
 ## 发布前手动检查
 

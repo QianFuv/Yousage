@@ -1,31 +1,42 @@
 # CI execution and releases
 
-The workflow organization follows LitRadar's main revision
-`49609249721c610294bd378cebb9775982d514ae`, with Yousage's own platform and
-toolchain contracts. The public presentation follows LitRadar v0.2.4.
+The workflow layout is shared with LitRadar, Exta and Roomark: the same files,
+workflow names, job ids, job names and stage order, with Yousage's own platform
+and toolchain contracts inside the jobs. The public presentation follows
+LitRadar v0.2.4.
 
 ## Stages and reusable workflows
 
-`ci.yml` is the only push, pull-request and manual entry point:
+`ci.yaml` (`CI`) is the only push, pull-request and manual entry point:
 
-1. **detect-changes** (`Release rules`) checks version consistency, release
-   contracts and the version change across the entire pushed commit range.
-2. **quality** invokes `frontend.yml` (`Reusable Frontend Checks`), then
-   `backend.yml` (`Reusable Go Checks`). The frontend exports source-bound build
-   bytes by immutable same-run artifact ID. Backend verifies the source, complete
-   file inventory and SHA-256 hashes before restoring embedded frontend assets.
-3. **build-acceptance** invokes `release.yml` (`Release`) only for an increased
-   main version or a matching explicit main-only retry, after both quality
-   workflows succeed. It builds Windows amd64, signed Android arm64, and the
-   Relay image, including the existing HTTP smoke test.
-4. **publish** consumes only the three explicitly named platform artifacts,
-   validates their source/platform/membership/hashes, prepares a draft with the
-   exact public attachments, publishes the tested version image and release,
-   updates latest only for the newest stable version, and confirms publication.
-
-The intentional organization change produces nested check names under
-`Frontend`, `Backend` and `Version release`. Repository required-check/security
-settings are not changed. At rollout, main was unprotected with no rulesets.
+1. **Release rules** (`release-rules`) checks version consistency, categorized
+   release notes, the release/artifact/workflow contracts and the version change
+   across the entire pushed commit range. It outputs `release` and `version`.
+   These checks run only here, once per run.
+2. **Backend**, **Frontend** and **Package** run in parallel after Release rules;
+   none waits for another.
+   - `backend.yaml` (`Backend`): `Go Linux` runs the relay, relay-command and
+     sync tests; `Go Windows` runs the portable package layout test, gofmt,
+     `go test` and `go vet`. The root package embeds `frontend/dist`, so Go
+     Windows creates a stub `frontend/dist/index.html` instead of waiting for
+     the frontend. The real embedded UI is built and verified by Package.
+   - `frontend.yaml` (`Frontend`): one `Frontend checks` job on Ubuntu.
+   - `package.yaml` (`Package`): `Windows portable`, `Android APK` and
+     `Relay image` build on every run and upload `package-windows`,
+     `package-android` and `package-relay`. With `release: true` the version
+     passed by Release rules must equal the checked-in version and Android is
+     signed with the official key; otherwise the same packages are built in
+     quality mode and the APK is signed with the debug key without reading the
+     signing secrets. The Relay image HTTP smoke test runs here.
+3. **Release** (`release.yaml`) runs only for an increased main version or a
+   matching explicit main-only retry, after Backend, Frontend and Package
+   succeed. `Validate version and source` checks the tag/release identity;
+   `Publish release` downloads the same run's `package-*` artifacts, validates
+   their source/platform/membership/hashes, prepares a draft with the exact
+   public attachments and publishes the tested version image and release;
+   `Update latest pointers` moves `latest` only for the newest stable version;
+   `Confirm complete release` always runs and fails unless publication completed.
+   Release never builds anything.
 
 Each started job uses `always()` to report its stage, platform, source SHA and
 individual check outcomes. Summaries describe status before the summary step;
@@ -39,16 +50,16 @@ platform and checksums; they contain no environment dumps or runtime user data.
 | --- | --- |
 | Release rules | Version consistency, categorized notes, detection/retry/identity rules, artifact corruption and exact-public-membership regressions, workflow dependency contracts. |
 | Frontend | Frozen installs for both lockfiles; parity source/tests, TypeScript, ESLint, Prettier, frontend tests, desktop and relay frontend builds. |
-| Windows Backend | Version consistency, release-note tests, portable layout/private-data exclusion/upgrade test, verified frontend restoration, full gofmt, `go test -count=1 -p 1 -timeout=10m ./...`, separate `go vet ./...`. |
-| Linux Backend | Existing relay, relay-command and sync tests, uncached with a five-minute timeout. |
-| Windows release | Existing production executable and portable ZIP build. Internal package layout and upgrade behavior are unchanged. |
-| Android release | Existing arm64 release build, four explicit signing secrets, mandatory signature verification and debug-key rejection. Dependency preparation and immutable Go module checks remain. |
-| Relay release | Existing Docker build, health/auth/share HTTP smoke with disposable data, and transport of the tested image to publication. No running service is deployed. |
+| Go Windows | Portable layout/private-data exclusion/upgrade test, full gofmt, `go test -count=1 -p 1 -timeout=10m ./...`, separate `go vet ./...`, against a stub embedded frontend. |
+| Go Linux | Existing relay, relay-command and sync tests, uncached with a five-minute timeout. |
+| Windows portable | Existing production executable and portable ZIP build. Internal package layout and upgrade behavior are unchanged. |
+| Android APK | Existing arm64 release build and `apksigner` verification on every run. Release mode adds the four explicit signing secrets and debug-key rejection. Dependency preparation and immutable Go module checks remain. |
+| Relay image | Existing Docker build, a bounded readiness poll (60 seconds, tolerating connection resets while the container starts), then the unchanged health/auth/space/retired-route HTTP smoke with disposable data. No running service is deployed. |
 
-Windows Go integration tests compile the main package, which embeds
-`frontend/dist`; verified same-run frontend restoration must happen first. No
-existing test is replaced by a narrower test, path filter, failure exemption or
-cache hit. There was no dedicated race-detector gate to migrate.
+`go test` keeps `-p 1`: local test doubles use one-second deadlines and time out
+under package parallelism. No existing test is replaced by a narrower test,
+path filter, failure exemption or cache hit. There was no dedicated
+race-detector gate to migrate.
 
 ## Release presentation and retries
 
@@ -59,20 +70,22 @@ itself, the Relay transport tar and CI evidence. The portable ZIP still contains
 `data/package/SHA256SUMS.txt`. Release notes use the existing categorized complete
 commit list and changelog links, with the Yousage Relay image reference appended.
 
-Normal unchanged-version pushes run quality only. Manual **CI** dispatch without
-a version does the same; an explicit version retries only the checked-in version
-on `main`. GitHub metadata errors fail closed. A conflicting source tag fails;
-published releases are verified without rewriting them. A draft retry skips
-byte-identical assets and refuses different bytes, without `--clobber`.
+Normal unchanged-version pushes and pull requests run Release rules, Backend,
+Frontend and Package only. Manual **CI** dispatch requires a version and retries
+only the checked-in version on `main`. GitHub metadata errors fail closed. A
+conflicting source tag fails; published releases are verified without rewriting
+them. A draft retry skips byte-identical assets and refuses different bytes,
+without `--clobber`.
 
 All platform acceptance completes before external publication writes. A draft
 and/or version image may remain if a later external write fails; the writes are
 not atomic. After any draft attachment has been uploaded, use **Re-run failed
-jobs** on the original workflow run: its successful build jobs retain their exact
-immutable artifact IDs. A new dispatch rejects a partial draft from another run
-before rebuilding; timestamp-bearing archives cannot be recreated with guaranteed
-identical bytes. Accepted platform artifacts are retained for fourteen days;
-expired evidence requires an explicit recovery decision, never automatic replacement.
+jobs** on the original workflow run: successful Package jobs are not re-run, so
+their `package-*` artifacts keep the exact accepted bytes. A new dispatch rejects
+a partial draft from another run before publishing; timestamp-bearing archives
+cannot be recreated with guaranteed identical bytes. Accepted platform artifacts
+are retained for fourteen days; expired evidence requires an explicit recovery
+decision, never automatic replacement.
 
 Registry lookup distinguishes a confirmed missing tag from lookup/authentication
 errors. An existing image with the same config/content digest is retained; a
@@ -83,22 +96,27 @@ is created or changed by the pipeline.
 
 ## Caches, concurrency and artifact boundaries
 
-Frontend/dependency-building jobs retain the pinned pnpm and Node setup, both
-lockfiles and frozen installs. Go jobs retain the pinned setup action with both
-`go.mod` and `go.sum` as cache inputs. Windows Backend preserves runner-temporary
-Go cache/module/test paths. Backend Node-only setup no longer restores pnpm data.
-The Docker image keeps its existing independent dependency/build environment.
+Frontend and Linux packaging jobs keep the pinned pnpm and Node setup, both
+lockfiles and frozen installs; Frontend runs on Ubuntu, where the pnpm store
+cache can be hard-linked. Linux Go jobs keep `setup-go` caching keyed by
+`go.mod` and `go.sum`. Windows Go jobs set `cache: false` and restore separate
+`actions/cache` entries for `GOMODCACHE` and `GOCACHE`; Go Windows keeps its
+runner-temporary Go cache/module/test paths. The `wails3` binary is cached by
+runner, Go version and the wails version from `go.mod`, and is installed only on
+a cache miss. Android restores the Gradle caches through `setup-java`. The Docker
+image keeps its existing independent dependency/build environment.
 
-Only ordinary quality jobs share cancellation groups for a ref. Release
-candidates use run-specific quality groups; the reusable Release workflow uses
-one non-cancelling publication group. There is no workflow-wide cancellation
-that could interrupt publication after a later main push.
+Pull requests share one concurrency group per pull request and cancel superseded
+runs. Pushes to main and manual dispatches use a run-specific group, so a later
+push never cancels a release candidate. The reusable Release workflow uses one
+non-cancelling publication group.
 
-The `frontend-quality-<attempt>` artifact carries only desktop/relay frontend build trees
-and their manifest. `windows-release-<attempt>`, `android-release-<attempt>` and `relay-release-<attempt>` each
-carry only the intended package/image and a source/platform/hash manifest.
-Publication downloads their immutable same-run IDs individually, so quality and diagnostic files
-cannot leak into public assets. `release-publication-<attempt>` retains notes/checksums as
+`package-windows`, `package-android` and `package-relay` each carry only the
+intended package/image and a source/platform/hash manifest; a full re-run
+replaces them (`overwrite: true`). Publication downloads `package-*` from the
+same run, and the release contract reads each platform directory by its exact
+artifact name and expected file list, so quality and diagnostic files cannot
+leak into public assets. `release-publication-<attempt>` retains notes/checksums as
 CI evidence for fourteen days. Public uploads use an explicit three-file list.
 
 ## Historical performance baseline
